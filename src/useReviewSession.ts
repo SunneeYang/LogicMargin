@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { newId } from './id.ts'
-import { baselineRequest, parsePendingSession, pendingMatchesSession, reviewMutations, sameVisibleReview, currentRequest as sessionRequest, snapshotRequest, SessionRequestError } from './session-client.ts'
+import { baselineRequest, parseCurrentSession, parsePendingSession, pendingMatchesSession, reviewMutations, sameVisibleReview, currentRequest as sessionRequest, snapshotRequest, SessionRequestError } from './session-client.ts'
 import type { PendingSession } from './session-client.ts'
 import type { CurrentSession, SessionOptions } from './session-types.ts'
 import type { ReviewDocument } from './types.ts'
@@ -16,6 +16,7 @@ export function useReviewSession(sessionId: string | null, onSession: (session: 
   const [pendingRecovery, setPendingRecovery] = useState<string | null>(null)
   const [pendingCount, setPendingCount] = useState(0)
   const [availability, setAvailability] = useState<'active' | 'archived' | 'deleted'>('active')
+  const [transport, setTransport] = useState<'sse' | 'poll'>('poll')
   const watchController = useRef<AbortController | null>(null)
   const onSessionRef = useRef(onSession)
   onSessionRef.current = onSession
@@ -99,21 +100,29 @@ export function useReviewSession(sessionId: string | null, onSession: (session: 
       setPendingCount(pending.current?.batches.length ?? 0)
       setPendingRecovery(raw)
     } catch (error) { corrupt.current = true; setPendingRecovery(raw); setError(message(error)) }
-    async function watch() {
+    async function applyIncoming(next: CurrentSession) {
+      if (!current.current || next.version >= current.current.version) {
+        current.current = next
+        if (pending.current && !pendingMatchesSession(pending.current, next)) {
+          readyRef.current = true; setReady(true); publish(next); setError(stalePending)
+        } else if (!readyRef.current) {
+          readyRef.current = true; setReady(true)
+          publish(next, pending.current?.review)
+          if (pending.current && !corrupt.current) void flush().catch(() => {})
+        } else if (!pending.current && !task.current) {
+          if (!corrupt.current) setError('')
+          publish(next)
+        }
+      }
+    }
+    let eventSource: EventSource | null = null
+    async function watchPoll() {
+      setTransport('poll')
       while (!controller.signal.aborted) {
         try {
           const query = readyRef.current && current.current ? `?afterVersion=${current.current.version}&waitMs=25000` : ''
           const next = await sessionRequest(`/${encodeURIComponent(sessionId!)}${query}`, undefined, controller.signal)
-          if (next && (!current.current || next.version >= current.current.version)) {
-            current.current = next
-            if (pending.current && !pendingMatchesSession(pending.current, next)) {
-              readyRef.current = true; setReady(true); publish(next); setError(stalePending)
-            } else if (!readyRef.current) {
-              readyRef.current = true; setReady(true)
-              publish(next, pending.current?.review)
-              if (pending.current && !corrupt.current) void flush().catch(() => {})
-            } else if (!pending.current && !task.current) { if (!corrupt.current) setError(''); publish(next) }
-          }
+          if (next) await applyIncoming(next)
         } catch (error) {
           if (controller.signal.aborted) break
           if (error instanceof SessionRequestError && (error.status === 404 || error.status === 410)) {
@@ -126,8 +135,46 @@ export function useReviewSession(sessionId: string | null, onSession: (session: 
         }
       }
     }
-    void watch()
-    return () => { alive.current = false; readyRef.current = false; generation.current++; controller.abort(); clearTimeout(timer) }
+    function startWatch() {
+      if (typeof EventSource === 'undefined') { void watchPoll(); return }
+      const url = `/api/review-sessions/${encodeURIComponent(sessionId!)}/events?view=current`
+      const source = new EventSource(url)
+      eventSource = source
+      let opened = false
+      source.addEventListener('session', event => {
+        opened = true
+        setTransport('sse')
+        try {
+          const parsed = parseCurrentSession(JSON.parse((event as MessageEvent<string>).data))
+          void applyIncoming(parsed)
+        } catch { /* ignore malformed frame; reconnect or poll handles recovery */ }
+      })
+      source.addEventListener('gone', event => {
+        source.close()
+        eventSource = null
+        let status = 404
+        try { status = Number(JSON.parse((event as MessageEvent<string>).data)?.status ?? 404) } catch {}
+        setAvailability(status === 410 ? 'archived' : 'deleted')
+        readyRef.current = false; setReady(false); setError('')
+        controller.abort()
+      })
+      source.onerror = () => {
+        if (controller.signal.aborted) return
+        source.close()
+        eventSource = null
+        // Fall back seamlessly to HTTP long-poll (covers servers without SSE or temporary proxy drops).
+        if (!opened) void watchPoll()
+        else {
+          setTransport('poll')
+          void watchPoll()
+        }
+      }
+    }
+    startWatch()
+    return () => {
+      alive.current = false; readyRef.current = false; generation.current++
+      eventSource?.close(); controller.abort(); clearTimeout(timer)
+    }
   }, [sessionId, key, flush, publish])
 
   const enqueue = useCallback((before: ReviewDocument, after: ReviewDocument) => {
@@ -137,7 +184,7 @@ export function useReviewSession(sessionId: string | null, onSession: (session: 
     const mutations = reviewMutations(before, after)
     if (!mutations.length) return
     const hasStatus = mutations.some(item => item.kind === 'set-status')
-    const needsVersion = hasStatus || mutations.some(item => item.kind === 'edit-comment' || item.kind === 'edit-reply')
+    const needsVersion = hasStatus || mutations.some(item => item.kind === 'edit-comment' || item.kind === 'edit-reply' || item.kind === 'delete-comment' || item.kind === 'delete-reply')
     if (needsVersion && (pending.current || task.current)) throw new Error('上一条批注正在保存，请稍后再修改或确认状态')
     store({ schemaVersion: 1, review: after, batches: [...(pending.current?.batches ?? []), {
       revision: before.revision, fingerprint: before.snapshot.fingerprint,
@@ -225,6 +272,6 @@ export function useReviewSession(sessionId: string | null, onSession: (session: 
     baselineTask.current = operation
     return operation
   }, [sessionId])
-  return { session, ready, busy, error, pendingRecovery, availability, stop, enqueue, flush, finish, create, retry, recoverRemote, snapshots, loadSnapshot, baseline, loadBaseline,
+  return { session, ready, busy, error, pendingRecovery, availability, transport, stop, enqueue, flush, finish, create, retry, recoverRemote, snapshots, loadSnapshot, baseline, loadBaseline,
     saveState: error ? '同步暂停' : busy || pendingCount ? '正在同步' : ready ? '已保存到会话' : '正在连接会话' }
 }

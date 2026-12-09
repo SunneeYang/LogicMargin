@@ -71,6 +71,7 @@ type Server struct {
 	warmWorkers    sync.WaitGroup
 	updater        *update.Manager
 	updateToken    string
+	prefMu         sync.Mutex
 }
 
 func Start(opts Options) (*Server, error) {
@@ -282,6 +283,12 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.serveUpdate(w, r, pathname) {
+		return
+	}
+	if s.servePreferences(w, r, pathname) {
+		return
+	}
+	if s.serveSessionEvents(w, r, pathname) {
 		return
 	}
 	switch pathname {

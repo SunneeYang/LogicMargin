@@ -263,3 +263,100 @@ func TestDiscussionEditNoopStillValidatesItsPayload(t *testing.T) {
 	assertError(t, err, "编辑讨论只能修改正文", 400)
 	assertEqual(t, get(s.Get(id, "")), state)
 }
+
+func deleteDiscussion(commentID, replyID string) Object {
+	m := Object{"kind": "delete-comment", "commentId": commentID}
+	if replyID != "" {
+		m["kind"], m["replyId"] = "delete-reply", replyID
+	}
+	return m
+}
+
+func TestDeleteDiscussionRemovesUnsubmittedAndEnforcesGuards(t *testing.T) {
+	s := NewStore(t.TempDir())
+	defer s.Close()
+	get := must(t)
+	state := get(s.Create(fixture(t), "", nil))
+	id := str(state["id"])
+	state = get(s.Mutate(id, batch(state,
+		Object{"kind": "add-comment", "comment": firstComment("first")},
+		Object{"kind": "add-comment", "comment": firstComment("second")},
+		discussionReply("first", "r1", "reviewer"),
+		discussionReply("second", "agent-r", "agent")), ""))
+
+	// Reject deleting agent reply and comment that has an agent reply.
+	_, err := s.Mutate(id, batch(state, deleteDiscussion("second", "agent-r")), "")
+	assertError(t, err, "不能撤回代理回复", 409)
+	_, err = s.Mutate(id, batch(state, deleteDiscussion("second", "")), "")
+	assertError(t, err, "代理已回应的批注不能撤回", 409)
+
+	// Reject invalid version, stale version, extra params, missing targets.
+	badVer := batch(state, deleteDiscussion("first", "r1"))
+	badVer["expectedVersion"] = nil
+	_, err = s.Mutate(id, badVer, "")
+	assertError(t, err, "版本无效", 400)
+
+	staleVer := batch(state, deleteDiscussion("first", "r1"))
+	staleVer["expectedVersion"] = float64(1)
+	_, err = s.Mutate(id, staleVer, "")
+	assertError(t, err, "讨论已有更新，请读取最新内容后重试", 409)
+
+	extraField := deleteDiscussion("first", "")
+	extraField["body"] = "x"
+	_, err = s.Mutate(id, batch(state, extraField), "")
+	assertError(t, err, "撤回讨论参数无效", 400)
+
+	_, err = s.Mutate(id, batch(state, deleteDiscussion("missing", "")), "")
+	assertError(t, err, "找不到此批注", 404)
+	_, err = s.Mutate(id, batch(state, deleteDiscussion("first", "missing")), "")
+	assertError(t, err, "找不到此回复", 404)
+
+	// Delete unsubmitted reviewer reply cleanly.
+	state = get(s.Mutate(id, batch(state, deleteDiscussion("first", "r1")), ""))
+	first := find(obj(state["review"], "")["comments"], "id", "first")
+	if present(first, "replies") {
+		t.Fatalf("expected replies removed when empty, got %v", first["replies"])
+	}
+
+	// Delete unsubmitted comment cleanly and verify persistence across reopen.
+	state = get(s.Mutate(id, batch(state, deleteDiscussion("first", "")), ""))
+	if find(obj(state["review"], "")["comments"], "id", "first") != nil {
+		t.Fatal("deleted comment still present")
+	}
+	reopened := NewStore(s.dataDir)
+	defer reopened.Close()
+	assertEqual(t, get(reopened.Get(id, "")), state)
+
+	// Submitted comment cannot be withdrawn; newly added unsubmitted reply can be.
+	state = get(s.Mutate(id, batch(state, Object{"kind": "add-comment", "comment": firstComment("submitted")}), ""))
+	state = get(s.Finish(id, Object{"kind": "feedback", "expectedVersion": state["version"], "submissionId": "sub-1"}, ""))
+	_, err = s.Mutate(id, batch(state, deleteDiscussion("submitted", "")), "")
+	assertError(t, err, "只能撤回本轮尚未提交的讨论", 409)
+	state = get(s.Mutate(id, batch(state, discussionReply("submitted", "fresh-reply", "reviewer")), ""))
+	state = get(s.Mutate(id, batch(state, deleteDiscussion("submitted", "fresh-reply")), ""))
+	if findOrNil(find(obj(state["review"], "")["comments"], "id", "submitted")["replies"], "id", "fresh-reply") != nil {
+		t.Fatal("fresh reply was not deleted")
+	}
+}
+
+func TestListIncludesSessionStats(t *testing.T) {
+	s := NewStore(t.TempDir())
+	defer s.Close()
+	get := must(t)
+	state := get(s.Create(fixture(t), "", nil))
+	id := str(state["id"])
+	state = get(s.Mutate(id, batch(state,
+		Object{"kind": "add-comment", "comment": firstComment("open-c")},
+		Object{"kind": "add-comment", "comment": firstComment("review-c")},
+		discussionReply("review-c", "ar", "agent")), ""))
+
+	listed := get(s.List(nil))
+	items := objects(listed["sessions"])
+	if len(items) != 1 {
+		t.Fatalf("expected 1 session, got %d", len(items))
+	}
+	entry := items[0]
+	if num(entry["commentCount"]) != 2 || num(entry["unresolvedCount"]) != 2 || num(entry["needsReviewCount"]) != 1 || num(entry["pendingFeedbackCount"]) != 1 || num(entry["sceneCount"]) < 1 || num(entry["nodeCount"]) < 1 {
+		t.Fatalf("unexpected summary stats: %s", stringify(entry))
+	}
+}

@@ -46,13 +46,14 @@ export default function ShortcutSettings() {
         {SHORTCUT_ACTIONS.filter(action => action.group === group).map(action => {
           const active = recording === action.id
           const failure = error?.action === action.id ? error.message : null
+          const formatted = bindings[action.id] ? formatShortcut(bindings[action.id]) : ''
           return <div className="shortcut-row" key={action.id} data-shortcut-action={action.id}>
             <span className="shortcut-label" id={`${id}-${action.id}-label`}>{t(action.label)}</span>
             <div className="shortcut-controls" role="group" aria-labelledby={`${id}-${action.id}-label`}>
               <button type="button" className="button shortcut-binding" aria-pressed={active} aria-label={t(active ? '正在录制「{action}」快捷键' : '修改「{action}」快捷键', { action: t(action.label) })} aria-describedby={failure ? `${id}-${action.id}-error` : `${id}-help`} aria-invalid={!!failure}
                 onClick={() => { setRecording(active ? null : action.id); setError(null); setNotice('') }}
                 onKeyDownCapture={event => record(event, action.id)} onBlur={() => { if (active) setRecording(null) }}>
-                {active ? t('请按快捷键…') : bindings[action.id] ? formatShortcut(bindings[action.id]) : t('已停用')}
+                {active ? <span className="recording-label">{t('请按快捷键…')}</span> : formatted ? <kbd className="keycap">{formatted}</kbd> : <span className="disabled-label">{t('已停用')}</span>}
               </button>
               <button type="button" className="button subtle shortcut-clear" disabled={!bindings[action.id]} aria-label={t('停用「{action}」快捷键', { action: t(action.label) })} onClick={() => save(action.id, '', '快捷键已停用')}>{t('停用')}</button>
               <button type="button" className="button subtle shortcut-reset" disabled={bindings[action.id] === DEFAULT_SHORTCUTS[action.id]} aria-label={t('恢复「{action}」默认快捷键', { action: t(action.label) })} onClick={() => save(action.id, DEFAULT_SHORTCUTS[action.id], '已恢复默认快捷键')}>{t('恢复默认')}</button>

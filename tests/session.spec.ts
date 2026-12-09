@@ -77,7 +77,7 @@ test('shared session preserves local mode and completes feedback, revision, reco
   const browserRequests: URL[] = []
   page.on('request', request => {
     const url = new URL(request.url())
-    if (url.pathname === path || url.pathname === `${path}/mutations` || url.pathname === `${path}/finish`) browserRequests.push(url)
+    if (url.pathname === path || url.pathname === `${path}/events` || url.pathname === `${path}/mutations` || url.pathname === `${path}/finish`) browserRequests.push(url)
   })
   const get = async (): Promise<ReviewSession> => (await request.get(path)).json()
   await page.goto(`/?session=${session.id}`)
@@ -133,7 +133,7 @@ test('shared session preserves local mode and completes feedback, revision, reco
   await page.getByRole('button', { name: '添加批注', exact: true }).click()
   await expect.poll(async () => (await get()).review.comments.length).toBe(2)
   expect(await page.evaluate(id => JSON.parse(localStorage.getItem(`logic-margin:review:${id}`)!), sampleReview.id)).toEqual(localReview)
-  expect(browserRequests.some(url => url.searchParams.has('afterVersion'))).toBe(true)
+  expect(browserRequests.some(url => url.pathname === `${path}/events` || url.searchParams.has('afterVersion'))).toBe(true)
   expect(browserRequests.some(url => url.pathname === `${path}/mutations`)).toBe(true)
   expect(browserRequests.some(url => url.pathname === `${path}/finish`)).toBe(true)
   expect(browserRequests.every(url => url.searchParams.get('view') === 'current')).toBe(true)
@@ -157,7 +157,7 @@ test('unsent session comments survive offline reload and replay without duplicat
   await expect.poll(async () => ((await (await request.get(`/api/review-sessions/${created.id}`)).json()) as ReviewSession).review.comments.length).toBe(1)
   await expect(page.locator('.save-state')).toHaveText('已保存到会话')
   await page.reload()
-  await expect(page.locator('.canvas-caption')).toContainText('1 条待处理意见')
+  await expect(page.locator('.panel-toggle')).toContainText('1')
 })
 
 test('an offline human reply to submitted feedback remains pending after reload and replays only once', async ({ page, request }) => {
@@ -274,7 +274,7 @@ test('source conflict keeps unsent opinions exportable before explicit remote re
   await page.getByRole('button', { name: '备份未同步意见并恢复服务端版本', exact: true }).click()
   expect((await download).suggestedFilename()).toBe('logic-margin-unsent.json')
   await expectRevision(page, next.revision)
-  await expect(page.locator('.canvas-caption')).toContainText('0 条待处理意见')
+  await expect(page.locator('.panel-toggle')).not.toContainText('1')
   expect((await (await request.get(path)).json()).review.comments).toEqual([])
 })
 
@@ -437,13 +437,14 @@ test('current view loads only the comparison graph until an original graph, reco
   const records = () => browserRequests.filter(url => url.pathname.startsWith(`${path}/records/`)).map(url => url.pathname)
   const fullReads = () => browserRequests.filter(url => url.pathname === path && url.searchParams.get('view') !== 'current')
   // StrictMode can abort the first fetch after headers; inspect a completed browser request.
-  const currentRequest = page.waitForEvent('requestfinished', { predicate: async request => {
+  const currentRequest = page.waitForEvent('request', { predicate: request => {
     const url = new URL(request.url())
-    return url.pathname === path && url.searchParams.get('view') === 'current' && !url.searchParams.has('afterVersion') && (await request.response())?.status() === 200
+    return (url.pathname === `${path}/events` || (url.pathname === path && !url.searchParams.has('afterVersion'))) && url.searchParams.get('view') === 'current'
   } })
   const baselineResponse = page.waitForResponse(response => new URL(response.url()).pathname === `${path}/snapshots/2` && response.status() === 200)
   await page.goto(`/?session=${state.id}`)
-  const currentView: CurrentSession = await (await (await currentRequest).response())!.json()
+  await currentRequest
+  const currentView: CurrentSession = await (await request.get(`${path}?view=current`)).json()
   expect(currentView.view).toBe('current')
   expect(currentView.review).toEqual(three.review)
   expect(currentView.snapshots).toHaveLength(3)
@@ -457,7 +458,7 @@ test('current view loads only the comparison graph until an original graph, reco
   expect(snapshots()).toEqual([`${path}/snapshots/2`])
   expect(records()).toEqual([])
   expect(fullReads()).toEqual([])
-  await expect.poll(() => browserRequests.some(url => url.searchParams.has('afterVersion') && url.searchParams.get('view') === 'current')).toBe(true)
+  await expect.poll(() => browserRequests.some(url => (url.pathname === `${path}/events` || url.searchParams.has('afterVersion')) && url.searchParams.get('view') === 'current')).toBe(true)
 
   await openInspector(page, 'comments')
   const card = page.getByRole('article', { name: '意见 1', exact: true })
@@ -540,7 +541,7 @@ test('stale pending review cannot replace a newer graph with matching revision a
     await expect(page.locator('.react-flow__node[data-id="upgrade-start"]')).toContainText('新版规则：进入前先核对本轮资格。')
     await expect(page.locator('.react-flow__node[data-id="settlement-check"]')).toContainText('结算前核对拒绝出口')
     await expect(page.locator('.react-flow__node[data-id="upgrade-toggle"]')).toHaveCount(0)
-    await expect(page.locator('.canvas-caption')).toContainText('0 条待处理意见')
+    await expect(page.locator('.panel-toggle')).not.toContainText('1')
     expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), key)).toEqual(pending)
     expect((await (await request.get(path)).json()).review.comments).toEqual([])
     const downloadEvent = page.waitForEvent('download')

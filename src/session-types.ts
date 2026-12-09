@@ -28,6 +28,12 @@ export interface SessionSummary extends SessionOptions {
   createdAt: string
   updatedAt: string
   archivedAt?: string
+  commentCount?: number
+  unresolvedCount?: number
+  needsReviewCount?: number
+  pendingFeedbackCount?: number
+  sceneCount?: number
+  nodeCount?: number
 }
 
 export interface CleanupResult { id: string; mode: 'archive' | 'delete'; archivedAt?: string }
@@ -66,6 +72,8 @@ export type ReviewMutation =
   | { kind: 'add-reply'; commentId: string; reply: CommentReply }
   | { kind: 'edit-comment'; commentId: string; from: string; body: string }
   | { kind: 'edit-reply'; commentId: string; replyId: string; from: string; body: string }
+  | { kind: 'delete-comment'; commentId: string }
+  | { kind: 'delete-reply'; commentId: string; replyId: string }
   | { kind: 'set-status'; commentId: string; from: CommentStatus; status: CommentStatus; reviewedRevision: string }
 
 export interface MutationBatch {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addComment, addReply, editDiscussion, getChanges, parseReview, parseReviewBaseline, rebaseReview, serializeReview, setCommentStatus, targetExists, targetLabel, targetSceneId } from './model.ts'
+import { addComment, addReply, deleteDiscussion, editDiscussion, getChanges, parseReview, parseReviewBaseline, rebaseReview, serializeReview, setCommentStatus, targetExists, targetLabel, targetSceneId } from './model.ts'
 import type { ReviewDocument } from './types.ts'
 import { sampleReview } from './sample.ts'
 
@@ -430,4 +430,24 @@ test('manual review retains the original opinion version across parsing and stan
     assert.throws(() => parseReview({ ...confirmed, comments: [{ ...confirmed.comments[0], reviewedRevision: '' }] }), /人工复核版本/)
   }
   assert.equal(original.comments[0].reviewedRevision, undefined)
+})
+
+test('deleteDiscussion withdraws unsubmitted comments and reviewer replies while protecting agent content', () => {
+  const withComment = addComment(fixture(), [{ kind: 'node', id: 'check' }], '待撤回意见')
+  const commentId = withComment.comments[0].id
+  const withReply = addReply(withComment, commentId, '评审者补充')
+  const replyId = withReply.comments[0].replies![0].id
+
+  const afterReplyDelete = deleteDiscussion(withReply, commentId, replyId)
+  assert.equal(afterReplyDelete.comments[0].replies, undefined)
+  assert.equal(withReply.comments[0].replies?.length, 1)
+
+  const afterCommentDelete = deleteDiscussion(afterReplyDelete, commentId)
+  assert.equal(afterCommentDelete.comments.length, 0)
+
+  const withAgent = addReply(withComment, commentId, '代理回应', 'agent')
+  const agentReplyId = withAgent.comments[0].replies![0].id
+  assert.throws(() => deleteDiscussion(withAgent, commentId, agentReplyId), /代理/)
+  assert.throws(() => deleteDiscussion(withAgent, commentId), /代理/)
+  assert.throws(() => deleteDiscussion(withComment, 'missing'), /找不到/)
 })

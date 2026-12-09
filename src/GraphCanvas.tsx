@@ -1,12 +1,12 @@
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import {
-  ReactFlow, Background, Controls, ControlButton, Handle, Position, SelectionMode,
+  ReactFlow, Background, MiniMap, Handle, Position, SelectionMode,
   MarkerType, useNodesState, useEdgesState, useUpdateNodeInternals,
 } from '@xyflow/react'
 import type { AriaLabelConfig, EdgeChange, Node, NodeChange, NodeProps, OnSelectionChangeParams, ReactFlowInstance, Viewport } from '@xyflow/react'
-import { Diamond, Flag, Focus, Info, LogOut, MessageSquare, Minus, Plus, Scan, Square, X } from 'lucide-react'
-import type { ReviewChanges, ReviewComment, ReviewDocument, ReviewEdge, ReviewNode, Target } from './types.ts'
-import { indexGraph, indexGraphComments, targetKey as keyOf } from './graph-index.ts'
+import { BookOpen, Code2, Diamond, Flag, Focus, Hand, Info, LogOut, Map as MapIcon, Maximize2, MessageSquare, Minus, Play, Plus, Scan, Square, X } from 'lucide-react'
+import type { CommentStatus, ReviewChanges, ReviewComment, ReviewDocument, ReviewEdge, ReviewNode, Target } from './types.ts'
+import { indexGraph, indexGraphComments, sceneEntryNodeIds, targetKey as keyOf } from './graph-index.ts'
 import { layoutGraph } from './graph-layout.ts'
 import { availableScopeNodeIds, comparisonLayout, graphBounds, relatedNodeIds } from './graph-focus.ts'
 import type { LayoutNode } from './graph-layout.ts'
@@ -15,7 +15,6 @@ import { usePrecomputedLayout } from './use-precomputed-layout.ts'
 import GraphEdge, { relationColors } from './GraphEdge.tsx'
 import type { FlowEdge, FlowRelation } from './GraphEdge.tsx'
 import GraphLegend from './GraphLegend.tsx'
-import type { NodeAppearance } from './GraphLegend.tsx'
 import { useI18n } from './i18n.ts'
 import { ariaShortcut, formatShortcut } from './shortcuts.ts'
 import type { ShortcutAction } from './shortcuts.ts'
@@ -31,10 +30,15 @@ export interface GraphCanvasProps {
   setSelection: (targets: Target[]) => void
   changes: ReviewChanges & { evidenceChanged?: Target[] }
   mode: 'pan' | 'select'
-  nodeAppearance: NodeAppearance
-  onNodeAppearanceChange: (appearance: NodeAppearance) => void
+  onModeChange: (mode: 'pan' | 'select') => void
+  showMinimap: boolean
+  onToggleMinimap: () => void
+  showNodeCode: boolean
+  focusMode?: boolean
+  onToggleFocus?: () => void
   onOpenComposer: (targets: Target[], point?: Point) => void
-  onOpenInspection: (targets: Target[], point?: Point) => void
+  onOpenInspection: (targets: Target[], point?: Point, tab?: 'comments' | 'code') => void
+  onNodeActivate?: (target: Target) => void
   onOpenThread: (commentId: string, point?: Point, target?: Target) => void
   onViewportChange?: () => void
   readOnly?: boolean
@@ -58,6 +62,7 @@ export interface GraphCanvasHandle {
   revealTargets: (targets: Target[], bottom: number) => void
   fitGraph: () => void
   readingView: () => void
+  focusEntry: () => void
   zoomIn: () => void
   zoomOut: () => void
 }
@@ -65,9 +70,13 @@ export interface GraphCanvasHandle {
 type FlowNode = Node<{
   item: ReviewNode
   count: number
+  commentStatus?: CommentStatus
   change?: ChangeKind
+  isEntry: boolean
+  showNodeCode: boolean
   layout: LayoutNode
   onComment: (target: Target, point: Point) => void
+  onOpenCode: (target: Target) => void
 }, 'review'>
 
 const kindLabels = { action: '操作', decision: '判断', result: '结果', failure: '失败出口' }
@@ -84,46 +93,54 @@ const EMPTY_LAYOUT: ReturnType<typeof layoutGraph> = { nodes: new Map(), edges: 
 
 const portSides = { top: Position.Top, right: Position.Right, bottom: Position.Bottom, left: Position.Left }
 
-const ReviewNodeView = memo(function ReviewNodeView({ id, data }: NodeProps<FlowNode>) {
+function shortPath(path: string) {
+  const parts = path.split('/')
+  return parts.length > 2 ? `${parts[parts.length - 2]}/${parts[parts.length - 1]}` : path
+}
+
+const ReviewNodeView = memo(function ReviewNodeView({ data }: NodeProps<FlowNode>) {
   const { t } = useI18n()
-  const updateNodeInternals = useUpdateNodeInternals()
-  const frame = useRef(0)
-  // CSS lift changes port coordinates without triggering a node resize.
-  const followLift = () => {
-    cancelAnimationFrame(frame.current)
-    const until = performance.now() + 260
-    const tick = () => {
-      updateNodeInternals(id)
-      if (performance.now() < until) frame.current = requestAnimationFrame(tick)
-    }
-    tick()
-  }
-  useEffect(() => () => cancelAnimationFrame(frame.current), [])
   const KindIcon = kindIcons[data.item.kind]
-  useEffect(() => {
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-    const update = () => updateNodeInternals(id)
-    reduced.addEventListener('change', update)
-    return () => reduced.removeEventListener('change', update)
-  }, [id, updateNodeInternals])
-  return <div className={`review-node kind-${data.item.kind} ${data.count ? 'has-comment' : ''} ${data.change ? `revision-${data.change}` : ''}`}
-    onPointerEnter={followLift} onPointerLeave={followLift} onPointerDown={followLift} onPointerUp={followLift}
-    onTransitionRun={event => { if (event.nativeEvent.propertyName === 'transform' && event.target === event.currentTarget) followLift() }}>
+  const firstEvidence = data.showNodeCode && data.item.evidence.length ? data.item.evidence[0] : undefined
+  const statusClass = data.count ? `has-notes note-status-${data.commentStatus ?? 'open'}` : 'is-empty'
+
+  return <div className={`review-node kind-${data.item.kind}${data.isEntry ? ' is-entry' : ''}${data.count ? ' has-comment' : ''}${data.change ? ` revision-${data.change}` : ''}`}
+    data-entry={data.isEntry ? 'true' : undefined}>
     {data.layout.ports.map(port => <Handle key={port.id} id={port.id} type={port.type} position={portSides[port.side]}
       style={port.side === 'top' || port.side === 'bottom' ? { left: port.offset } : { top: port.offset }} />)}
+    {data.isEntry && <span className="node-entry-badge" aria-label={t('流程起点')}>
+      <Play size={9} fill="currentColor" aria-hidden="true" />
+      <span>{t('起点')}</span>
+    </span>}
+    <button className={`node-comment-button nodrag nopan ${statusClass}`}
+      aria-label={data.count ? t('讨论：{title}（{count} 条）', { title: data.item.title, count: data.count }) : t('讨论：{title}', { title: data.item.title })}
+      title={t('打开讨论、详情与代码对照')} data-keep-composer
+      onClick={event => {
+        event.stopPropagation()
+        const rect = event.currentTarget.getBoundingClientRect()
+        data.onComment({ kind: 'node', id: data.item.id }, { x: rect.right, y: rect.bottom })
+      }}>
+      {data.count ? <>
+        <span className="margin-tab-dot" aria-hidden="true" />
+        <span>{data.count}</span>
+      </> : <Plus size={13} aria-hidden="true" />}
+    </button>
     <div className="node-topline">
-      <span className="node-kind"><KindIcon aria-hidden="true" />{t(kindLabels[data.item.kind])}</span>
+      <span className={`node-kind kind-chip-${data.item.kind}`}><KindIcon aria-hidden="true" />{t(kindLabels[data.item.kind])}</span>
       {data.change && <span className={`badge revision-badge revision-${data.change}`}>{t(changeLabels[data.change])}</span>}
-      <button className={`node-comment-button nodrag nopan ${data.count ? '' : 'is-empty'}`}
-        aria-label={data.count ? t('讨论：{title}（{count} 条）', { title: data.item.title, count: data.count }) : t('讨论：{title}', { title: data.item.title })} title={t('打开讨论、详情与代码对照')} data-keep-composer
-        onClick={event => {
-          event.stopPropagation()
-          const rect = event.currentTarget.getBoundingClientRect()
-          data.onComment({ kind: 'node', id: data.item.id }, { x: rect.right, y: rect.bottom })
-        }}><MessageSquare size={14} /><span>{data.count || t('讨论')}</span></button>
     </div>
     <strong className="node-title">{data.item.title}</strong>
-    <p className="node-summary">{data.item.summary}</p>
+    {data.item.summary && <p className="node-summary">{data.item.summary}</p>}
+    {firstEvidence && <button type="button" className="node-code-foot nodrag nopan" data-keep-composer
+      aria-label={t('查看此步骤代码 diff')} title={`${firstEvidence.path}:${firstEvidence.startLine}–${firstEvidence.endLine}`}
+      onClick={event => {
+        event.stopPropagation()
+        data.onOpenCode({ kind: 'node', id: data.item.id })
+      }}>
+      <Code2 size={12} aria-hidden="true" />
+      <span className="node-code-path">{shortPath(firstEvidence.path)}</span>
+      <span className="node-code-lines">{firstEvidence.startLine}–{firstEvidence.endLine}{data.item.evidence.length > 1 ? ` +${data.item.evidence.length - 1}` : ''}</span>
+    </button>}
   </div>
 })
 
@@ -133,7 +150,6 @@ function NodeMeasurements({ nodes, onReady }: { nodes: FlowNode[]; onReady: (nod
   const updateNodeInternals = useUpdateNodeInternals()
   useEffect(() => {
     if (!nodes.length) return
-    // Measure committed handles together; per-node calls trigger a full layout for each node.
     updateNodeInternals(nodes.map(node => node.id))
     const frame = requestAnimationFrame(() => onReady(nodes))
     return () => cancelAnimationFrame(frame)
@@ -143,9 +159,9 @@ function NodeMeasurements({ nodes, onReady }: { nodes: FlowNode[]; onReady: (nod
 const directionLabels: Record<string, string> = { left: '左', right: '右', up: '上', down: '下' }
 
 const GraphCanvas = memo(forwardRef<GraphCanvasHandle, GraphCanvasProps>(function GraphCanvas({
-  review, sceneId, selection, setSelection, changes, mode,
-  nodeAppearance, onNodeAppearanceChange,
-  onOpenComposer, onOpenInspection, onOpenThread, onViewportChange, readOnly = false,
+  review, sceneId, selection, setSelection, changes, mode, onModeChange,
+  showMinimap, onToggleMinimap, showNodeCode, focusMode = false, onToggleFocus,
+  onOpenComposer, onOpenInspection, onNodeActivate, onOpenThread, onViewportChange, readOnly = false,
   viewportKey, changeSide = 'after', commentOrder,
   flowPulse = 0, onSelectIntent, onHoverIntent, comparisonReview, focusTargets, readingScopeKey, precomputeSessionId,
 }, ref) {
@@ -224,6 +240,15 @@ const GraphCanvas = memo(forwardRef<GraphCanvasHandle, GraphCanvasProps>(functio
   layoutPendingRef.current = layoutPending
   const layoutRef = useRef(layout)
   layoutRef.current = layout
+
+  const entryIds = useMemo(() => {
+    const returnIds = new Set<string>()
+    for (const [id, route] of layout.edges) if (route.kind === 'return') returnIds.add(id)
+    return sceneEntryNodeIds(displayedNodes, displayedEdges, returnIds)
+  }, [displayedNodes, displayedEdges, layout.edges])
+  const entryIdsRef = useRef(entryIds)
+  entryIdsRef.current = entryIds
+
   const multiObjectComments = commentIndex.multiObjectByScene.get(sceneId) ?? EMPTY_COMMENTS
   const commentNumbers = useMemo(() => commentOrder
     ? new Map(commentOrder.map((id, index) => [id, index + 1])) : commentIndex.numbers, [commentOrder, commentIndex])
@@ -255,21 +280,53 @@ const GraphCanvas = memo(forwardRef<GraphCanvasHandle, GraphCanvasProps>(functio
     })
     const items = flow.getNodes()
     const targets = items.filter(node => ids.includes(node.id))
-    const anchor = (targets.length ? targets : items).reduce<FlowNode | undefined>((first, node) =>
+    const fallback = items.filter(node => entryIdsRef.current.has(node.id))
+    const pool = targets.length ? targets : fallback.length ? fallback : items
+    const anchor = pool.reduce<FlowNode | undefined>((first, node) =>
       !first || node.position.y < first.position.y ? node : first, undefined)
     if (!anchor) return Promise.resolve(false)
     const bounds = flow.getNodesBounds([anchor])
-    return flow.setViewport({ x: (canvas.clientWidth - bounds.width) / 2 - bounds.x, y: 24 - bounds.y, zoom: 1 }, { duration: 0 })
-  }, [])
+    return flow.setViewport({ x: (canvas.clientWidth - bounds.width) / 2 - bounds.x, y: 44 - bounds.y, zoom: 1 }, { duration: 0 }).then(result => { setZoom(1); saveViewport(); return result })
+  }, [saveViewport])
+
+  const focusEntry = useCallback(() => {
+    const flow = flowRef.current
+    const canvas = canvasRef.current
+    if (!flow || !canvas) return Promise.resolve(false)
+    const items = flow.getNodes()
+    const entries = items.filter(node => entryIdsRef.current.has(node.id))
+    const pool = entries.length ? entries : items.slice(0, 1)
+    if (!pool.length) return Promise.resolve(false)
+    const bounds = flow.getNodesBounds(pool)
+    const targetZoom = Math.max(0.75, Math.min(1, (canvas.clientWidth - 64) / Math.max(bounds.width, 1)))
+    return flow.setViewport({
+      x: (canvas.clientWidth - bounds.width * targetZoom) / 2 - bounds.x * targetZoom,
+      y: 48 - bounds.y * targetZoom,
+      zoom: targetZoom,
+    }, { duration: 0 }).then(result => { setZoom(targetZoom); saveViewport(); return result })
+  }, [saveViewport])
 
   const fitCompleteGraph = useCallback(() => {
     const flow = flowRef.current, canvas = canvasRef.current
     if (!flow || !canvas) return Promise.resolve(false)
     const bounds = graphBounds(layoutRef.current.nodes, layoutRef.current.edges)
     if (!bounds.width || !bounds.height) return Promise.resolve(false)
-    const zoom = Math.max(.05, Math.min(.9, (canvas.clientWidth - 48) / bounds.width, (canvas.clientHeight - 48) / bounds.height))
-    return flow.setViewport({ x: (canvas.clientWidth - bounds.width * zoom) / 2 - bounds.x * zoom,
-      y: (canvas.clientHeight - bounds.height * zoom) / 2 - bounds.y * zoom, zoom }, { duration: 0 }).then(result => { saveViewport(); return result })
+    const nextZoom = Math.max(.05, Math.min(.9, (canvas.clientWidth - 48) / bounds.width, (canvas.clientHeight - 88) / bounds.height))
+    return flow.setViewport({ x: (canvas.clientWidth - bounds.width * nextZoom) / 2 - bounds.x * nextZoom,
+      y: (canvas.clientHeight - 40 - bounds.height * nextZoom) / 2 - bounds.y * nextZoom, zoom: nextZoom }, { duration: 0 }).then(result => { setZoom(nextZoom); saveViewport(); return result })
+  }, [saveViewport])
+
+  const resetZoom = useCallback(() => {
+    const flow = flowRef.current
+    const canvas = canvasRef.current
+    if (!flow || !canvas) return
+    const current = flow.getViewport()
+    const cx = canvas.clientWidth / 2
+    const cy = canvas.clientHeight / 2
+    const ratio = 1 / current.zoom
+    const x = cx - (cx - current.x) * ratio
+    const y = cy - (cy - current.y) * ratio
+    void flow.setViewport({ x, y, zoom: 1 }, { duration: 0 }).then(() => { setZoom(1); saveViewport() })
   }, [saveViewport])
 
   const updateLayout = useCallback(() => {
@@ -286,13 +343,17 @@ const GraphCanvas = memo(forwardRef<GraphCanvasHandle, GraphCanvasProps>(functio
       layoutReady.current = true
       canvasSize.current = { width, height }
       const markReady = () => {
-        canvas.dataset.viewportReady = 'true'
-        saveViewport()
-        if (pendingElementFocus.current) {
-          const selector = pendingElementFocus.current
-          pendingElementFocus.current = null
-          requestAnimationFrame(() => canvas.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true }))
-        }
+        requestAnimationFrame(() => {
+          if (!canvasRef.current) return
+          canvas.dataset.viewportReady = 'true'
+          setZoom(flow.getViewport().zoom)
+          saveViewport()
+          if (pendingElementFocus.current) {
+            const selector = pendingElementFocus.current
+            pendingElementFocus.current = null
+            canvas.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true })
+          }
+        })
       }
       if (!items.length) { markReady(); return }
       if (pendingViewport.current) {
@@ -304,8 +365,8 @@ const GraphCanvas = memo(forwardRef<GraphCanvasHandle, GraphCanvasProps>(functio
       if (readingNodeIdsRef.current) {
         const targets = pendingFocus.current ? items.filter(node => pendingFocus.current!.includes(node.id)) : items
         const bounds = flow.getNodesBounds(targets.length ? targets : items)
-        const zoom = Math.max(.75, Math.min(.9, (width - 48) / bounds.width))
-        void flow.setViewport({ x: (width - bounds.width * zoom) / 2 - bounds.x * zoom, y: 128 - bounds.y * zoom, zoom }, { duration: 0 }).then(markReady)
+        const nextZoom = Math.max(.75, Math.min(.9, (width - 48) / bounds.width))
+        void flow.setViewport({ x: (width - bounds.width * nextZoom) / 2 - bounds.x * nextZoom, y: 128 - bounds.y * nextZoom, zoom: nextZoom }, { duration: 0 }).then(markReady)
         pendingFocus.current = null
         return
       }
@@ -327,8 +388,8 @@ const GraphCanvas = memo(forwardRef<GraphCanvasHandle, GraphCanvasProps>(functio
         return
       }
       const bounds = graphBounds(layoutRef.current.nodes, layoutRef.current.edges)
-      const zoom = Math.max(0.05, Math.min(0.85, (width - 48) / bounds.width))
-      void flow.setViewport({ x: Math.max(24, (width - bounds.width * zoom) / 2) - bounds.x * zoom, y: 32 - bounds.y * zoom, zoom }, { duration: 0 }).then(markReady)
+      const nextZoom = Math.max(0.05, Math.min(0.88, (width - 64) / bounds.width))
+      void flow.setViewport({ x: Math.max(32, (width - bounds.width * nextZoom) / 2) - bounds.x * nextZoom, y: 44 - bounds.y * nextZoom, zoom: nextZoom }, { duration: 0 }).then(markReady)
       return
     }
     const previous = canvasSize.current
@@ -345,7 +406,6 @@ const GraphCanvas = memo(forwardRef<GraphCanvasHandle, GraphCanvasProps>(functio
       }
       return []
     }))
-    // Only protect an already-visible target; a stale selection must not undo manual panning.
     const anchor = items.find(node => {
       if (!selectedIds.has(node.id)) return false
       const rect = flow.getNodesBounds([node])
@@ -456,14 +516,16 @@ const GraphCanvas = memo(forwardRef<GraphCanvasHandle, GraphCanvasProps>(functio
     onOpenComposer(targets, point)
   }, [readOnly, setSelection, onOpenComposer])
 
-  // Window changes must not rebuild nodes during React Flow's selection update.
   const commentActions = useRef({ onOpenThread, onOpenInspection })
   commentActions.current = { onOpenThread, onOpenInspection }
   const openNodeComment = useCallback((target: Target, point: Point) => {
     const latest = commentIndex.latest.get(keyOf(target))
     if (latest) commentActions.current.onOpenThread(latest, point, target)
-    else commentActions.current.onOpenInspection([target], point)
+    else commentActions.current.onOpenInspection([target], point, 'comments')
   }, [commentIndex])
+  const openNodeCode = useCallback((target: Target) => {
+    commentActions.current.onOpenInspection([target], undefined, 'code')
+  }, [])
 
   const openContextComment = useCallback((target: Target, point: Point) => {
     if (readOnly) openNodeComment(target, point)
@@ -488,25 +550,29 @@ const GraphCanvas = memo(forwardRef<GraphCanvasHandle, GraphCanvasProps>(functio
     if (!computedLayout) { setNodes([]); setEdges([]); return }
     const selected = new Set(selectionRef.current.map(keyOf))
     setNodes(previous => {
-      // Keep measurements so updating a thread doesn't hide its node and drop keyboard focus.
       const prior = new Map(previous.map(node => [node.id, node]))
       return displayedNodes.map(item => {
         const key = `node:${item.id}`
         const change = targetChanges.get(key)
         const placed = layout.nodes.get(item.id)!
-        // React Flow replaces its edge store after the new handle DOM is committed.
         const ports = new Map(prior.get(item.id)?.data.layout.ports.map(port => [port.id, port]))
         placed.ports.forEach(port => ports.set(port.id, port))
         return {
           ...prior.get(item.id),
-          id: item.id, type: 'review', position: layout.nodes.get(item.id)!.position, ariaLabel: change ? t('{title}，{change}', { title: item.title, change: t(changeLabels[change]) }) : item.title,
+          id: item.id, type: 'review', position: layout.nodes.get(item.id)!.position,
+          ariaLabel: change ? t('{title}，{change}', { title: item.title, change: t(changeLabels[change]) }) : item.title,
           domAttributes: { 'aria-roledescription': t('节点') },
           selected: selected.has(key),
           data: {
             item,
             count: commentIndex.counts.get(key) ?? 0,
+            commentStatus: commentIndex.statusByTarget.get(key),
             change,
-            layout: { ...placed, ports: [...ports.values()] }, onComment: openNodeComment,
+            isEntry: entryIds.has(item.id),
+            showNodeCode,
+            layout: { ...placed, ports: [...ports.values()] },
+            onComment: openNodeComment,
+            onOpenCode: openNodeCode,
           },
         }
       })
@@ -531,7 +597,7 @@ const GraphCanvas = memo(forwardRef<GraphCanvasHandle, GraphCanvasProps>(functio
         markerEnd: { type: MarkerType.ArrowClosed, ...(change ? { color: changeColors[change] } : {}) }, interactionWidth: 28,
       }
     }))
-  }, [displayedNodes, displayedEdges, layout, graphIndex, commentIndex, targetChanges, readOnly, setNodes, setEdges, openNodeComment, t, locale])
+  }, [displayedNodes, displayedEdges, layout, graphIndex, commentIndex, targetChanges, entryIds, showNodeCode, readOnly, setNodes, setEdges, openNodeComment, openNodeCode, t, locale])
 
   useEffect(() => {
     const selected = new Set(selection.map(keyOf))
@@ -548,6 +614,28 @@ const GraphCanvas = memo(forwardRef<GraphCanvasHandle, GraphCanvasProps>(functio
   const focusedNodes = useMemo(() => new Set(selection.filter(target => target.kind === 'node').map(target => target.id)), [selection])
   const focusedEdges = useMemo(() => new Set(selection.filter(target => target.kind === 'edge').map(target => target.id)), [selection])
   const hasFocus = focusedNodes.size > 0 || focusedEdges.size > 0
+
+  const connectedNodeIds = useMemo(() => {
+    if (!hasFocus) return null
+    const set = new Set<string>(focusedNodes)
+    for (const edge of displayedEdges) {
+      if (focusedEdges.has(edge.id) || focusedNodes.has(edge.source) || focusedNodes.has(edge.target)) {
+        set.add(edge.source)
+        set.add(edge.target)
+      }
+    }
+    return set
+  }, [hasFocus, focusedNodes, focusedEdges, displayedEdges])
+
+  const styledNodes = useMemo(() => {
+    if (!connectedNodeIds) return nodes
+    return nodes.map(node => {
+      const unrelated = !connectedNodeIds.has(node.id)
+      const nextClass = unrelated ? 'is-unrelated' : undefined
+      return node.className === nextClass ? node : { ...node, className: nextClass }
+    })
+  }, [nodes, connectedNodeIds])
+
   const visibleEdges = useMemo(() => edges.filter(edge => readyHandles.get(edge.source)?.has(edge.sourceHandle!)
     && readyHandles.get(edge.target)?.has(edge.targetHandle!)).map(edge => {
     const relation: FlowRelation | undefined = focusedEdges.has(edge.id) ? 'selected'
@@ -580,14 +668,12 @@ const GraphCanvas = memo(forwardRef<GraphCanvasHandle, GraphCanvasProps>(functio
   }, [applyNodeChanges])
 
   const onEdgesChange = useCallback((edgeChanges: EdgeChange<FlowEdge>[]) => {
-    // React Flow includes connected edges in a marquee. Keep edges an explicit selection.
     applyEdgeChanges(marqueeRef.current
       ? edgeChanges.filter(change => change.type !== 'select' || !change.selected)
       : edgeChanges)
   }, [applyEdgeChanges])
 
   const onSelectionChange = useCallback(({ nodes: selectedNodes, edges: selectedEdges }: OnSelectionChangeParams) => {
-    // React Flow emits an empty selection before a remounted graph has received its nodes.
     if (!layoutReady.current) return
     const next: Target[] = [
       ...selectionRef.current.filter(target => readingNodeIdsRef.current && (target.kind === 'node'
@@ -600,28 +686,30 @@ const GraphCanvas = memo(forwardRef<GraphCanvasHandle, GraphCanvasProps>(functio
   }, [setSelection])
 
   const getTargetRect = useCallback((targets: Target[]) => {
-      const canvas = canvasRef.current
-      if (!canvas) return null
-      if (targets.some(target => target.kind === 'scene' || target.kind === 'review')) return canvas.getBoundingClientRect()
-      const rects = targets.flatMap(target => {
-        const selector = `.react-flow__${target.kind}[data-id="${CSS.escape(target.id)}"]`
-        const element = canvas.querySelector(selector)
-        return element ? [element.getBoundingClientRect()] : []
-      })
-      if (!rects.length) return null
-      return {
-        left: Math.min(...rects.map(rect => rect.left)), right: Math.max(...rects.map(rect => rect.right)),
-        top: Math.min(...rects.map(rect => rect.top)), bottom: Math.max(...rects.map(rect => rect.bottom)),
-      }
+    const canvas = canvasRef.current
+    if (!canvas) return null
+    if (targets.some(target => target.kind === 'scene' || target.kind === 'review')) return canvas.getBoundingClientRect()
+    const rects = targets.flatMap(target => {
+      const selector = `.react-flow__${target.kind}[data-id="${CSS.escape(target.id)}"]`
+      const element = canvas.querySelector(selector)
+      return element ? [element.getBoundingClientRect()] : []
+    })
+    if (!rects.length) return null
+    return {
+      left: Math.min(...rects.map(rect => rect.left)), right: Math.max(...rects.map(rect => rect.right)),
+      top: Math.min(...rects.map(rect => rect.top)), bottom: Math.max(...rects.map(rect => rect.bottom)),
+    }
   }, [])
+
   useImperativeHandle(ref, () => ({
     getCanvasRect: () => canvasRef.current?.getBoundingClientRect() ?? null,
     getTargetRect,
     focusRelated,
     fitGraph: () => { void fitCompleteGraph() },
     readingView: () => { void focusReading() },
-    zoomIn: () => { void flowRef.current?.zoomIn({ duration: 0 }).then(saveViewport) },
-    zoomOut: () => { void flowRef.current?.zoomOut({ duration: 0 }).then(saveViewport) },
+    focusEntry: () => { void focusEntry() },
+    zoomIn: () => { void flowRef.current?.zoomIn({ duration: 0 }).then(() => { setZoom(flowRef.current?.getViewport().zoom ?? zoom); saveViewport() }) },
+    zoomOut: () => { void flowRef.current?.zoomOut({ duration: 0 }).then(() => { setZoom(flowRef.current?.getViewport().zoom ?? zoom); saveViewport() }) },
     revealTargets: (targets, bottom) => {
       const rect = getTargetRect(targets)
       const canvas = canvasRef.current?.getBoundingClientRect()
@@ -656,19 +744,20 @@ const GraphCanvas = memo(forwardRef<GraphCanvasHandle, GraphCanvasProps>(functio
         }
         if (layoutReady.current) {
           if (window.matchMedia('(max-width: 900px)').matches) void focusReading([...nodeIds])
-          else void flowRef.current?.fitView({ nodes: [...nodeIds].map(id => ({ id })), padding: 0.2, maxZoom: 0.9, duration: 0 })
+          else void flowRef.current?.fitView({ nodes: [...nodeIds].map(id => ({ id })), padding: 0.24, maxZoom: 0.92, duration: 0 })
         }
         else { pendingFocus.current = [...nodeIds]; scheduleLayout() }
       }
     },
-  }), [graphIndex, sceneId, sceneNodes, scheduleLayout, focusReading, fitCompleteGraph, getTargetRect, saveViewport, focusRelated])
+  }), [graphIndex, sceneId, sceneNodes, scheduleLayout, focusReading, focusEntry, fitCompleteGraph, getTargetRect, saveViewport, focusRelated, zoom])
 
-  return <div ref={canvasRef} className={`canvas${readOnly ? ' is-readonly' : ''}`} aria-label={t('业务流程画布')} aria-busy={layoutPending || undefined} data-node-appearance={nodeAppearance} data-readonly={readOnly || undefined} data-reading-focus={readingNodeIds ? 'related' : undefined} onPointerCancelCapture={() => { marqueeRef.current = false }}
+  const zoomPercent = `${Math.round(zoom * 100)}%`
+
+  return <div ref={canvasRef} className={`canvas${readOnly ? ' is-readonly' : ''}`} aria-label={t('业务流程画布')} aria-busy={layoutPending || undefined} data-readonly={readOnly || undefined} data-reading-focus={readingNodeIds ? 'related' : undefined} onPointerCancelCapture={() => { marqueeRef.current = false }}
     onTouchStartCapture={event => {
-      if (!(event.target as Element).closest('.react-flow__edge, .node-comment-button')) return
+      if (!(event.target as Element).closest('.react-flow__edge, .node-comment-button, .node-code-foot')) return
       const pane = canvasRef.current?.querySelector('.react-flow__pane')
       if (!pane) return
-      // React Flow's nopan blocks touch too; start these gestures on the pane and keep native move/end.
       const start = new TouchEvent('touchstart', {
         bubbles: true, cancelable: true,
         ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey, metaKey: event.metaKey,
@@ -678,10 +767,16 @@ const GraphCanvas = memo(forwardRef<GraphCanvasHandle, GraphCanvasProps>(functio
       pane.dispatchEvent(start)
     }}
     onKeyDownCapture={event => { if ((event.key === 'Enter' || event.key === ' ') && (event.target as Element).matches('.react-flow__node, .react-flow__edge')) onSelectIntent?.() }}>
-    <ReactFlow<FlowNode, FlowEdge> nodes={nodes} edges={visibleEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} colorMode="system"
+    <ReactFlow<FlowNode, FlowEdge> nodes={styledNodes} edges={visibleEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} colorMode="system"
+      proOptions={{ hideAttribution: true }}
       onInit={instance => { flowRef.current = instance; scheduleLayout() }} onMove={(_, viewport) => { setZoom(viewport.zoom); saveViewport(); onViewportChange?.() }}
       onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onSelectionChange={onSelectionChange}
-      onNodeClick={event => { if (!(event.target as Element).closest('button')) onSelectIntent?.() }} onEdgeClick={() => onSelectIntent?.()}
+      onNodeClick={(event, node) => {
+        if ((event.target as Element).closest('button')) return
+        onSelectIntent?.()
+        if (!event.shiftKey && !event.metaKey && !event.ctrlKey) onNodeActivate?.({ kind: 'node', id: node.id })
+      }}
+      onEdgeClick={() => onSelectIntent?.()}
       onNodeMouseEnter={(_, node) => { if (node.selected) onHoverIntent?.() }}
       onSelectionStart={() => { marqueeRef.current = true }} onSelectionEnd={() => { marqueeRef.current = false }}
       onNodeContextMenu={(event, node) => { event.preventDefault(); openContextComment({ kind: 'node', id: node.id }, { x: event.clientX, y: event.clientY }) }}
@@ -691,18 +786,39 @@ const GraphCanvas = memo(forwardRef<GraphCanvasHandle, GraphCanvasProps>(functio
       selectionOnDrag={mode === 'select'} selectionKeyCode={null} selectionMode={SelectionMode.Partial}
       panOnDrag={mode === 'pan' ? [0, 1, 2] : [1, 2]} multiSelectionKeyCode={['Shift', 'Meta', 'Control']}
       panOnScroll zoomOnScroll={false} zoomActivationKeyCode={['Control', 'Meta']}
-      defaultViewport={{ x: 36, y: 32, zoom: 0.85 }} minZoom={0.05} maxZoom={1.6}
+      defaultViewport={{ x: 36, y: 44, zoom: 0.85 }} minZoom={0.05} maxZoom={1.6}
       ariaLabelConfig={readingNodeIds ? { ...graphAriaLabels, 'controls.fitView.ariaLabel': t('显示关联流程总览') } : graphAriaLabels}>
       <NodeMeasurements nodes={nodes} onReady={onPortsReady} />
-      <Background gap={24} size={1} />
-      <Controls showInteractive={false} showFitView={false} showZoom={false}>
-        <ControlButton className="react-flow__controls-zoomin" {...shortcutProps('zoomIn', t('放大流程'))} aria-label={t('放大流程')} disabled={zoom >= 1.6} onClick={() => { void flowRef.current?.zoomIn({ duration: 0 }).then(saveViewport) }}><Plus size={14} /></ControlButton>
-        <ControlButton className="react-flow__controls-zoomout" {...shortcutProps('zoomOut', t('缩小流程'))} aria-label={t('缩小流程')} disabled={zoom <= 0.05} onClick={() => { void flowRef.current?.zoomOut({ duration: 0 }).then(saveViewport) }}><Minus size={14} /></ControlButton>
-        <ControlButton className="react-flow__controls-fitview" {...shortcutProps('fitGraph', t(readingNodeIds ? '显示关联流程总览' : '显示完整流程'))} aria-label={t(readingNodeIds ? '显示关联流程总览' : '显示完整流程')} onClick={() => void fitCompleteGraph()}><Scan size={14} /></ControlButton>
-        <ControlButton className="reading-view-control" {...shortcutProps('readingView', t('恢复阅读视图'))} aria-label={t('恢复阅读视图')} onClick={() => void focusReading()}>{t('阅读')}</ControlButton>
-      </Controls>
+      <Background gap={22} size={1} />
+      {showMinimap && <MiniMap className="canvas-minimap" pannable zoomable maskColor="var(--color-selection)" nodeColor={node => (node.data as FlowNode['data'])?.isEntry ? 'var(--color-accent)' : 'var(--color-control-border)'} />}
     </ReactFlow>
-    <GraphLegend nodeAppearance={nodeAppearance} onNodeAppearanceChange={onNodeAppearanceChange} />
+
+    {/* Floating Bottom Canvas Island */}
+    <div className="canvas-island" role="toolbar" aria-label={t('流程图控制')} data-keep-composer>
+      <div className="island-group canvas-mode-switch" role="group" aria-label={t('画布操作模式')}>
+        <button type="button" className={`island-btn ${mode === 'pan' ? 'active' : ''}`} {...shortcutProps('panMode', t('浏览'))} aria-label={t('浏览')} aria-pressed={mode === 'pan'} onClick={() => onModeChange('pan')}><Hand size={14} aria-hidden="true" /><span className="island-label">{t('浏览')}</span></button>
+        <button type="button" className={`island-btn island-select-btn ${mode === 'select' ? 'active' : ''}`} {...shortcutProps('selectMode', t('框选'))} aria-label={t('框选')} aria-pressed={mode === 'select'} onClick={() => onModeChange('select')}><Scan size={14} aria-hidden="true" /><span className="island-label">{t('框选')}</span></button>
+      </div>
+      <span className="island-sep" aria-hidden="true" />
+      <div className="island-group" role="group" aria-label={t('流程图控制')}>
+        <button type="button" className="island-btn icon-only react-flow__controls-zoomout" {...shortcutProps('zoomOut', t('缩小流程'))} aria-label={t('缩小流程')} disabled={zoom <= 0.05} onClick={() => { void flowRef.current?.zoomOut({ duration: 0 }).then(() => { setZoom(flowRef.current?.getViewport().zoom ?? zoom); saveViewport() }) }}><Minus size={14} aria-hidden="true" /></button>
+        <button type="button" className="island-btn island-zoom" aria-label={t('重置缩放至 100%')} title={t('重置缩放至 100%')} onClick={resetZoom}>{zoomPercent}</button>
+        <button type="button" className="island-btn icon-only react-flow__controls-zoomin" {...shortcutProps('zoomIn', t('放大流程'))} aria-label={t('放大流程')} disabled={zoom >= 1.6} onClick={() => { void flowRef.current?.zoomIn({ duration: 0 }).then(() => { setZoom(flowRef.current?.getViewport().zoom ?? zoom); saveViewport() }) }}><Plus size={14} aria-hidden="true" /></button>
+      </div>
+      <span className="island-sep" aria-hidden="true" />
+      <div className="island-group">
+        <button type="button" className="island-btn island-entry-btn" {...shortcutProps('locateEntry', t('回到流程起点'))} aria-label={t('回到流程起点')} onClick={() => void focusEntry()}><Play size={12} fill="currentColor" aria-hidden="true" /><span className="island-label">{t('起点')}</span></button>
+        <button type="button" className="island-btn react-flow__controls-fitview" {...shortcutProps('fitGraph', t(readingNodeIds ? '显示关联流程总览' : '显示完整流程'))} aria-label={t(readingNodeIds ? '显示关联流程总览' : '显示完整流程')} onClick={() => void fitCompleteGraph()}><Focus size={14} aria-hidden="true" /><span className="island-label">{t('适应')}</span></button>
+        <button type="button" className="island-btn reading-view-control" {...shortcutProps('readingView', t('恢复阅读视图'))} aria-label={t('恢复阅读视图')} onClick={() => void focusReading()}><BookOpen size={14} aria-hidden="true" /><span className="island-label">{t('阅读')}</span></button>
+      </div>
+      <span className="island-sep" aria-hidden="true" />
+      <div className="island-group">
+        {onToggleFocus && !focusMode && <button type="button" className="island-btn icon-only focus-toggle" {...shortcutProps('focusCanvas', t('专注画布'))} aria-label={t('专注画布')} aria-pressed={false} onClick={onToggleFocus}><Maximize2 size={14} aria-hidden="true" /></button>}
+        <button type="button" className={`island-btn icon-only island-hide-sm${showMinimap ? ' active' : ''}`} aria-label={t('收起或展开缩略图')} aria-pressed={showMinimap} title={t('缩略图')} onClick={onToggleMinimap}><MapIcon size={14} aria-hidden="true" /></button>
+        <GraphLegend />
+      </div>
+    </div>
+
     {readingNodeIds && <div className="canvas-focus-controls" data-keep-composer>
       <div className="canvas-focus-heading"><button className="button" onClick={showCompleteGraph}>{t('返回完整图')}</button><span>{t('关联流程 · {count}/{total} 个步骤', { count: displayedNodes.length, total: sceneNodes.length })}</span></div>
       {!displayedNodes.length && <p className="canvas-focus-empty">{t('当前版本中没有这个范围的步骤。')}</p>}
@@ -733,7 +849,9 @@ const GraphCanvas = memo(forwardRef<GraphCanvasHandle, GraphCanvasProps>(functio
         </article>)}
       </div></details>}
     </div>}
+
     {!!selection.length && <div className={`canvas-selection-actions${selection.length === 1 && selection[0].kind === 'node' ? ' is-single-node' : ''}`}>
+      <span className="selection-pill-count selection-count">{t('已选 {count} 项', { count: selection.length })}</span>
       {(selection.length > 1 || selection[0].kind === 'edge') && <button className="button" data-keep-composer {...shortcutProps('showDetails', t('查看详情'))} onClick={event => {
         const rect = event.currentTarget.getBoundingClientRect()
         onOpenInspection(selection, { x: rect.left, y: rect.bottom })
@@ -745,6 +863,7 @@ const GraphCanvas = memo(forwardRef<GraphCanvasHandle, GraphCanvasProps>(functio
       }}><MessageSquare size={14} />{t('批注所选（{count}）', { count: selection.length })}</button>}
       <button className="button icon-button clear-selection" aria-label={t('清除选择')} title={t('清除选择')} onClick={() => setSelection([])}><X size={14} /></button>
     </div>}
+
     {!!multiObjectComments.length && <nav className="canvas-comment-index" aria-label={t('多目标批注')}>
       {multiObjectComments.map(comment => <button key={comment.id} className={`button status-${comment.status}`}
         aria-label={t('批注 {number}，涉及 {count} 项', { number: commentNumbers.get(comment.id)!, count: comment.targets.length })}

@@ -123,7 +123,7 @@ const mocks: Record<string, string> = {
     const noop = () => {}; export const useUpdateNodeInternals = () => noop;
     export const useNodesState = value => [...useState(value), noop], useEdgesState = useNodesState;
     export const Position = {}, SelectionMode = {}, MarkerType = {};
-    export const ReactFlow = 'flow', Background = 'background', Controls = 'controls', ControlButton = 'control', Handle = 'handle';`),
+    export const ReactFlow = 'flow', Background = 'background', MiniMap = 'minimap', Controls = 'controls', ControlButton = 'control', Handle = 'handle';`),
 }
 async function componentModule(name: string) {
   const url = new URL(name, import.meta.url)

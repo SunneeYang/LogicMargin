@@ -1,5 +1,6 @@
 export const SHORTCUT_ACTIONS = [
   { id: 'settings', label: '打开设置', group: '工作区', defaultBinding: 'Mod+,' },
+  { id: 'commandPalette', label: '搜索与命令面板', group: '工作区', defaultBinding: 'Mod+K' },
   { id: 'toggleNavigation', label: '展开或收起场景导航', group: '工作区', defaultBinding: 'B' },
   { id: 'toggleInspector', label: '展开或收起评审面板', group: '工作区', defaultBinding: 'Shift+B' },
   { id: 'previousScene', label: '上一个场景', group: '工作区', defaultBinding: 'Alt+ArrowUp' },
@@ -9,6 +10,7 @@ export const SHORTCUT_ACTIONS = [
   { id: 'selectMode', label: '框选模式', group: '画布', defaultBinding: 'V' },
   { id: 'fitGraph', label: '显示完整流程', group: '画布', defaultBinding: 'Shift+1' },
   { id: 'readingView', label: '恢复阅读视图', group: '画布', defaultBinding: 'Shift+2' },
+  { id: 'locateEntry', label: '定位流程起点', group: '画布', defaultBinding: '0' },
   { id: 'zoomIn', label: '放大流程', group: '画布', defaultBinding: 'Shift+=' },
   { id: 'zoomOut', label: '缩小流程', group: '画布', defaultBinding: '-' },
   { id: 'focusCanvas', label: '专注画布', group: '画布', defaultBinding: 'F' },

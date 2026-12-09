@@ -1,85 +1,16 @@
-/* Hallmark · shape: app screen · theme: paper / soft / glass · redesign: restyle
- * Pre-emit critique: reading canvas leads; the same node keeps its own discussion across themes.
- * Material and motion follow the approved specimens; task navigation stays shared. */
-html { background: var(--color-paper); scrollbar-color: var(--color-control-border) var(--color-control); }
-.app-shell .sidebar { background: var(--color-nav); color: var(--color-nav-text); }
-.app-shell .scene-button.active { background: var(--color-surface); box-shadow: var(--shadow-node); color: var(--color-accent); }
-.app-shell .scene-title { font-family: var(--font-display); font-size: var(--text-panel); }
-.app-shell .review-title, .composer-header h3, .task-manager h2 { font-family: var(--font-body); }
-.review-node { position: relative; isolation: isolate; border-color: var(--color-rule); border-radius: var(--node-radius); box-shadow: var(--shadow-node); cursor: pointer; transform: translateY(0); transition: transform var(--node-motion) var(--ease-out); }
-.review-node::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: var(--shadow-node-lift); opacity: 0; z-index: -1; pointer-events: none; transition: opacity var(--node-motion) var(--ease-out); }
-.react-flow__node { border-radius: var(--node-radius); }
-.react-flow__node.selected .review-node { background: var(--color-node-selected); border: 1px solid var(--color-node-selected-border); padding: var(--space-lg); outline: 1px solid var(--color-node-selected-border); transform: translateY(var(--node-selected-lift)); }
-.react-flow__node.selected .review-node::after { opacity: 1; }
-.react-flow__node.selected .node-title { color: var(--color-node-selected-ink); }
-[data-node-appearance="distinct"] .react-flow__node.selected .review-node { background: var(--node-type-paper); }
-.node-title { font-family: var(--font-body); font-size: var(--text-node); }
-.node-summary { color: var(--color-muted); }
-.react-flow__handle { width: 0; height: 0; min-width: 0; min-height: 0; border: 0; pointer-events: none; }
-.node-comment-button { background: var(--color-note-paper); color: var(--color-note); border-radius: var(--control-radius); }
-.node-comment-button:hover { border-color: var(--color-note); background: var(--color-note-paper); }
-.node-comment-button.is-empty:hover { background: var(--color-note-paper); color: var(--color-note); }
-.status-resolved .status-label { color: var(--color-muted); }
-.react-flow__edge.is-related .react-flow__edge-text { fill: var(--color-edge-selected); }
-.react-flow__controls { box-shadow: var(--shadow-node); }
-.react-flow__attribution { font-size: var(--text-xs); }
-.settings-trigger { border-color: var(--color-clear); background: var(--color-clear); }
-.settings-trigger[aria-expanded="true"], .settings-trigger:hover { background: var(--color-surface-hover); }
-.appearance-field { display: grid; gap: var(--space-sm); min-width: 0; }
-.appearance-field-label { font-size: var(--text-sm); font-weight: 600; color: var(--color-ink); }
-.settings-section-title { margin: 0; color: var(--color-ink); font: inherit; font-size: var(--text-sm); font-weight: 600; }
-.appearance-panel select { display: block; width: 100%; min-height: 44px; padding: var(--space-sm); border: 1px solid var(--color-control-border); border-radius: var(--control-radius); background: var(--color-control); color: var(--color-ink); }
-.appearance-options { display: flex; gap: 2px; min-width: 0; padding: 2px; border: 1px solid var(--color-rule); border-radius: var(--control-radius); background: var(--color-control); }
-.app-shell .appearance-options .button { flex: 1; min-width: 0; min-height: 44px; padding-inline: var(--space-sm); border-color: var(--color-clear); border-radius: var(--radius-sm); background: var(--color-clear); }
-.appearance-options .button[aria-pressed="true"] { background: var(--color-surface-solid); color: var(--color-ink); box-shadow: 0 1px 2px var(--color-selection); font-weight: 600; }
-.appearance-options .button:focus-visible { outline-offset: -2px; }
-.appearance-panel .appearance-hint { margin: 0; font-size: var(--text-xs); line-height: 1.5; color: var(--color-muted); }
-.review-info-card, .menu-content, .canvas-legend-panel, .canvas-display-options, .task-manager, .app-shell .feedback-summary { background: var(--color-surface-solid); }
-.sidebar-close { display: none; }
-.node-comment-button:focus-visible, .comment-composer:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 3px; }
+/* LogicMargin · Touch, Version & Accessibility Refinements
+ * Single unified light/dark design system lives in tokens.css, styles.css, and graph-reading.css. */
 
-[data-theme="soft"] .review-node { border-color: var(--color-clear); }
-[data-theme="soft"] .react-flow__background { opacity: 0; }
-[data-theme="soft"] .scene-button.active, [data-theme="soft"] textarea, [data-theme="soft"] .appearance-panel select { box-shadow: var(--soft-inset); }
-[data-theme="soft"] .react-flow__controls { border-color: var(--color-clear); }
-[data-theme="soft"] .button:active:not(:disabled) { box-shadow: var(--soft-inset); }
-[data-theme="glass"] .canvas { background: linear-gradient(125deg, var(--color-glass-cool), var(--color-paper) 50%, var(--color-glass-warm)); }
-[data-theme="glass"] .react-flow, [data-theme="glass"] .react-flow__background { background: var(--color-clear); }
-[data-theme="glass"] .react-flow__background { opacity: .3; }
-[data-theme="glass"] .review-node, [data-theme="glass"] .comment-composer, [data-theme="glass"] .react-flow__controls, [data-theme="glass"] .sidebar { backdrop-filter: blur(24px) saturate(1.3); -webkit-backdrop-filter: blur(24px) saturate(1.3); }
-[data-theme="glass"] .comment-composer { background: color-mix(in srgb, var(--color-surface-solid) 96%, transparent); border-color: var(--color-glass-edge); }
-[data-theme="glass"] .app-shell:not(.is-focused) .panel-open .inspector { background: var(--color-surface-solid); }
-[data-theme="glass"] .app-shell .topbar, [data-theme="glass"] .app-shell .graph-toolbar, [data-theme="glass"] .app-shell .canvas-caption { background: var(--color-nav); }
-
-@media (hover: hover) and (pointer: fine) {
-  .review-node:hover { transform: translateY(var(--node-hover-lift)); }
-  .review-node:hover::after { opacity: 1; }
-  .review-node:active { transform: translateY(0); transition-duration: 90ms; }
-}
-@media (max-width: 900px) {
-  .app-shell .sidebar { bottom: max(0px, calc(100dvh - var(--app-height) - var(--viewport-top))); }
-  .sidebar-close { display: inline-flex; align-self: flex-start; margin-bottom: var(--space-lg); }
-  .settings-trigger { min-width: 44px; }
-  .settings-trigger > span { display: none; }
-  .canvas-tool-content, .app-shell .sidebar { background: var(--color-surface-solid); }
-}
 @media (pointer: coarse), (max-width: 900px) {
-  .node-comment-button { min-width: 44px; min-height: 44px; }
+  .node-comment-button { min-width: 38px; min-height: 32px; }
   .node-comment-button.is-empty { opacity: 1; pointer-events: auto; }
   .canvas-comment-index .button, .canvas-selection-actions .button { min-height: 44px; }
   .canvas-selection-actions .icon-button { min-width: 44px; }
 }
-@supports not (backdrop-filter: blur(1px)) {
-  [data-theme="glass"] .review-node, [data-theme="glass"] .comment-composer, [data-theme="glass"] .react-flow__controls { background: var(--color-surface-solid); }
-}
-@media (prefers-reduced-transparency: reduce) {
-  [data-theme="glass"] .review-node, [data-theme="glass"] .comment-composer, [data-theme="glass"] .react-flow__controls, [data-theme="glass"] .sidebar { background: var(--color-surface-solid); backdrop-filter: none; -webkit-backdrop-filter: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .review-node, .react-flow__node.selected .review-node { transform: none; }
-}
 
-.version-settings { padding-block-start: var(--space-md); border-block-start: 1px solid var(--color-rule); }
-.runtime-version { font-variant-numeric: tabular-nums; }
-.version-status { display: grid; gap: var(--space-sm); }
+.version-settings { display: grid; gap: 10px; }
+.version-settings > .button { justify-self: start; max-width: 100%; white-space: normal; line-height: 1.4; }
+.runtime-version { font-variant-numeric: tabular-nums; font-family: var(--font-mono); }
+.version-status { display: grid; gap: 6px; }
+.version-error { color: var(--color-error); }
 .version-error code { overflow-wrap: anywhere; color: var(--color-ink); }

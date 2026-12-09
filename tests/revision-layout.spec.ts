@@ -285,7 +285,7 @@ test('each round restores its zoom and reading position when a discussion dialog
   await expect(canvas).toHaveAttribute('data-viewport-ready', 'true')
   await expect(current).toHaveAttribute('aria-pressed', 'true')
   expect((await canvasLayout(page)).visibleHeight).toBeGreaterThanOrEqual(770)
-  await expect(page.locator('.graph-toolbar')).toHaveCSS('height', '44px')
+  await expect(page.locator('.topbar')).toHaveCSS('height', '52px')
   const badge = page.getByRole('button', { name: '讨论：订阅服务是否可用？（1 条）', exact: true })
   const original = await viewport(page)
   await badge.click()
@@ -336,7 +336,7 @@ test('mobile revision controls preserve canvas space and remain usable in system
   const canvas = page.getByLabel('业务流程画布', { exact: true })
   const current = page.getByRole('button', { name: '当前 R2', exact: true })
   const before = page.getByRole('button', { name: '修改前 R1', exact: true })
-  const tools = page.locator('summary[aria-label="画布工具"]')
+  const tools = page.locator('.file-menu > summary')
   const openTools = async () => {
     if (!(await tools.evaluate(element => element.closest('details')?.open))) await tools.click()
   }

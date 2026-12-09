@@ -79,4 +79,11 @@ export const graphMessages: Record<string, string> = {
   '调整右侧栏宽度': 'Resize the right sidebar',
   '{width} 像素': '{width} pixels',
   '拖动调整宽度 · 方向键微调 · 双击恢复默认': 'Drag to resize · Use arrow keys to adjust · Double-click to reset',
+  '流程起点': 'Start',
+  '起点': 'Start',
+  '回到流程起点': 'Jump to flow start',
+  '查看此步骤代码 diff': 'View code diff for this step',
+  '入口节点标注「起点」徽章；点击底部工具岛「起点」按钮可随时一键回到起始步骤。': 'Entry nodes carry a Start badge. Click Start in the bottom dock at any time to jump back to the beginning of the flow.',
+  '流程起始步骤': 'Starting step of the flow',
+  '适应': 'Fit',
 }

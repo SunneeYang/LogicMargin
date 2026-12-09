@@ -16,6 +16,9 @@ function changed(next: ShortcutBindings, persist: boolean) {
   }
   listeners.forEach(listener => listener())
 }
+export function hydrateShortcutBindings(saved: Record<string, string>) {
+  changed(parseShortcutBindings(saved), false)
+}
 function storage(event: StorageEvent) {
   if (event.key === SHORTCUT_STORAGE_KEY || event.key === null) changed(readBindings(), false)
 }

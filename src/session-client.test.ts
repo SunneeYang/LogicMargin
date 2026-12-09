@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { addComment, addReply, setCommentStatus } from './model.ts'
+import { addComment, addReply, deleteDiscussion, setCommentStatus } from './model.ts'
 import { sampleReview } from './sample.ts'
 import { baselineRequest, cleanupSession, currentPendingFeedback, currentRequest, listSessions, parseCurrentSession, parsePendingSession, parseSession, parseSessionSummary, pendingMatchesSession, reviewMutations, sameVisibleReview, SessionRequestError } from './session-client.ts'
 import type { CurrentSession, ReviewSession } from './session-types.ts'
@@ -246,4 +246,52 @@ test('offline queues cannot be overlaid or replayed across identical source roun
   current.round = 1
   assert.equal(pendingMatchesSession(legacy, current), true)
   assert.equal(pendingMatchesSession({ ...pending, review: { ...pending.review, revision: 'other-source' } }, current), false)
+})
+
+test('discussion withdrawals become delete-comment and delete-reply mutations and parse summary stats', () => {
+  const withComment = addComment(review(), [{ kind: 'review', id: sampleReview.id }], '撤回我')
+  const withReply = addReply(withComment, withComment.comments[0].id, '撤回这条回复')
+  const replyId = withReply.comments[0].replies![0].id
+  const afterReplyDelete = deleteDiscussion(withReply, withComment.comments[0].id, replyId)
+  assert.deepEqual(reviewMutations(withReply, afterReplyDelete), [
+    { kind: 'delete-reply', commentId: withComment.comments[0].id, replyId },
+  ])
+  const afterCommentDelete = deleteDiscussion(afterReplyDelete, withComment.comments[0].id)
+  assert.deepEqual(reviewMutations(afterReplyDelete, afterCommentDelete), [
+    { kind: 'delete-comment', commentId: withComment.comments[0].id },
+  ])
+  const pending = {
+    schemaVersion: 1 as const,
+    review: afterCommentDelete,
+    batches: [{
+      round: 1,
+      expectedVersion: 2,
+      revision: withReply.revision,
+      fingerprint: withReply.snapshot.fingerprint,
+      mutations: reviewMutations(withReply, afterCommentDelete),
+    }],
+  }
+  assert.deepEqual(parsePendingSession(JSON.stringify(pending)), pending)
+
+  const summary = parseSessionSummary({
+    id: 'session-stats',
+    title: '统计验证',
+    phase: 'awaiting-review',
+    version: 4,
+    round: 2,
+    createdAt: '2026-11-03T00:00:00Z',
+    updatedAt: '2026-11-03T00:05:00Z',
+    commentCount: 5,
+    unresolvedCount: 3,
+    needsReviewCount: 1,
+    pendingFeedbackCount: 2,
+    sceneCount: 2,
+    nodeCount: 8,
+  })
+  assert.equal(summary.commentCount, 5)
+  assert.equal(summary.unresolvedCount, 3)
+  assert.equal(summary.needsReviewCount, 1)
+  assert.equal(summary.pendingFeedbackCount, 2)
+  assert.equal(summary.sceneCount, 2)
+  assert.equal(summary.nodeCount, 8)
 })

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -371,5 +372,140 @@ func TestCanceledHTTPPoll(t *testing.T) {
 	status, _ := requestJSON(t, s, "GET", "/api/health", nil, nil)
 	if status != 200 {
 		t.Fatal(status)
+	}
+}
+
+func TestPreferencesReadWriteAndGuards(t *testing.T) {
+	dataDir := t.TempDir()
+	start := func() *Server {
+		s, err := Start(Options{Assets: fstest.MapFS{
+			"index.html": &fstest.MapFile{Data: []byte("<!doctype html><title>LogicMargin</title>")},
+		}, DataDir: dataDir, InstanceID: "pref-test", Version: "0.9.19", ShutdownToken: "tok"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := start()
+	status, val := requestJSON(t, s, "GET", "/api/preferences", nil, nil)
+	if status != 200 || len(mustObject(t, status, val)) != 0 {
+		t.Fatalf("initial prefs = %d %v", status, val)
+	}
+	// Cross-origin & invalid writes blocked.
+	for _, headers := range []map[string]string{{"Origin": "https://evil.example"}, {"Sec-Fetch-Site": "cross-site"}} {
+		st, _ := requestJSON(t, s, "PUT", "/api/preferences", review.Object{"mode": "dark"}, headers)
+		if st != 403 {
+			t.Fatalf("expected 403, got %d", st)
+		}
+	}
+	st, _ := requestJSON(t, s, "PUT", "/api/preferences", review.Object{"mode": "neon"}, map[string]string{"Origin": s.URL})
+	if st != 400 {
+		t.Fatalf("expected 400 for invalid mode, got %d", st)
+	}
+	st, _ = requestJSON(t, s, "POST", "/api/preferences", review.Object{"mode": "dark"}, map[string]string{"Origin": s.URL})
+	if st != 405 {
+		t.Fatalf("expected 405 for POST, got %d", st)
+	}
+	// Valid partial merges persist.
+	st, val = requestJSON(t, s, "PUT", "/api/preferences", review.Object{"mode": "dark", "showMinimap": true, "sidebarLeft": 240}, map[string]string{"Origin": s.URL})
+	obj := mustObject(t, st, val)
+	if obj["mode"] != "dark" || obj["showMinimap"] != true || obj["sidebarLeft"] != float64(240) {
+		t.Fatalf("unexpected merged prefs: %v", obj)
+	}
+	st, val = requestJSON(t, s, "PUT", "/api/preferences", review.Object{"locale": "en", "shortcuts": review.Object{"commandPalette": "Mod+K"}}, map[string]string{"Origin": s.URL})
+	obj = mustObject(t, st, val)
+	if obj["mode"] != "dark" || obj["locale"] != "en" {
+		t.Fatalf("merge lost prior keys: %v", obj)
+	}
+	// preferences.json does not pollute session listing.
+	st, listVal := requestJSON(t, s, "GET", sessionPrefix+"?state=all", nil, nil)
+	listObj := mustObject(t, st, listVal)
+	if listObj["warnings"] != nil {
+		t.Fatalf("preferences.json polluted session list warnings: %v", listObj["warnings"])
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Survives restart.
+	s2 := start()
+	defer func() { _ = s2.Close() }()
+	st, val = requestJSON(t, s2, "GET", "/api/preferences", nil, nil)
+	obj = mustObject(t, st, val)
+	if obj["mode"] != "dark" || obj["locale"] != "en" || obj["showMinimap"] != true {
+		t.Fatalf("prefs did not persist across restart: %v", obj)
+	}
+}
+
+func TestSessionEventsStreamUpdatesAndArchive(t *testing.T) {
+	s := testServer(t)
+	created := createReview(t, s, true)
+	id := created["id"].(string)
+	path := sessionPrefix + "/" + id
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", s.URL+path+"/events?view=current", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("unexpected SSE status/header: %d %v", resp.StatusCode, resp.Header)
+	}
+
+	readEvent := func(scanner *bufio.Scanner) (string, map[string]any) {
+		t.Helper()
+		var eventName, dataLine string
+		for scanner.Scan() {
+			line := scanner.Text()
+			if line == "" {
+				if eventName != "" || dataLine != "" {
+					var parsed map[string]any
+					if err := json.Unmarshal([]byte(dataLine), &parsed); err != nil {
+						t.Fatalf("bad SSE JSON %q: %v", dataLine, err)
+					}
+					return eventName, parsed
+				}
+				continue
+			}
+			if strings.HasPrefix(line, "event: ") {
+				eventName = strings.TrimPrefix(line, "event: ")
+			} else if strings.HasPrefix(line, "data: ") {
+				dataLine = strings.TrimPrefix(line, "data: ")
+			}
+		}
+		t.Fatalf("SSE stream closed unexpectedly: %v", scanner.Err())
+		return "", nil
+	}
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+
+	ev, payload := readEvent(scanner)
+	if ev != "session" || payload["version"] != float64(1) {
+		t.Fatalf("initial SSE = %s %v", ev, payload)
+	}
+
+	// Mutate session -> SSE pushes version 2 immediately.
+	comment := review.Object{"id": "sse-c", "body": "实时推送验证", "targets": []any{review.Object{"kind": "node", "id": "entry"}}, "status": "open", "createdAt": "2026-11-08T00:00:00Z", "revision": "r1"}
+	st, saved := requestJSON(t, s, "POST", path+"/mutations?view=current", review.Object{"round": 1, "revision": "r1", "fingerprint": "fixed", "mutations": []any{review.Object{"kind": "add-comment", "comment": comment}}}, map[string]string{"Origin": s.URL})
+	savedObj := mustObject(t, st, saved)
+
+	ev, payload = readEvent(scanner)
+	if ev != "session" || payload["version"] != savedObj["version"] {
+		t.Fatalf("update SSE = %s %v", ev, payload)
+	}
+
+	// Archive session -> SSE pushes gone (410) and closes.
+	st, _ = requestJSON(t, s, "POST", path+"/cleanup", review.Object{"expectedVersion": savedObj["version"], "mode": "archive", "allowUnfinished": true}, map[string]string{"Origin": s.URL})
+	if st != 200 {
+		t.Fatalf("archive failed: %d", st)
+	}
+	ev, payload = readEvent(scanner)
+	if ev != "gone" || payload["status"] != float64(410) {
+		t.Fatalf("gone SSE = %s %v", ev, payload)
 	}
 }

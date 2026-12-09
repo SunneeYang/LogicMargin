@@ -26,7 +26,7 @@ async function readingMetrics(page: Page, info: TestInfo, name: string) {
       renderedTitleSize: parseFloat(getComputedStyle(title).fontSize) * matrix.a,
       node: rect('.react-flow__node[data-id="upgrade-start"]'),
       comment: rect('.react-flow__node[data-id="upgrade-start"] .node-comment-button'),
-      toolbar: rect('.graph-toolbar'), canvas: rect('.canvas'), controls: rect('.react-flow__controls'),
+      toolbar: rect('.topbar'), canvas: rect('.canvas'), controls: rect('.canvas-island'),
     }
   })
   const screenshot = info.outputPath(`${name}.png`)
@@ -37,7 +37,7 @@ async function readingMetrics(page: Page, info: TestInfo, name: string) {
 }
 
 async function expectToolContentsInsideControls(page: Page, info: TestInfo, name: string) {
-  const measurements = await page.locator('.canvas-tool-content').evaluate(popup => {
+  const measurements = await page.locator('.canvas-island').evaluate(popup => {
     const rect = (box: DOMRect) => ({ left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width, height: box.height })
     return [...popup.querySelectorAll<HTMLElement>('button, summary')].flatMap(control => {
       const bounds = rect(control.getBoundingClientRect())
@@ -194,15 +194,12 @@ for (const device of [
 test.describe('mobile reading actions', () => {
   test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true })
 
-  test('both scope comment actions are directly reachable in mobile tools', async ({ page }) => {
+  test('both scope comment actions are directly reachable in mobile menu', async ({ page }) => {
     for (const scope of ['scene', 'review'] as const) {
       await page.goto('/')
       await expect(page.locator('.canvas')).toHaveAttribute('data-viewport-ready', 'true')
-      await page.locator('.canvas-tools > summary').tap()
-      await expect(page.locator('.scope-actions')).toHaveCount(0)
-      const scopes = page.getByRole('group', { name: '批注范围', exact: true })
-      await expect(scopes.getByRole('button')).toHaveCount(2)
-      await scopes.getByRole('button', { name: scope === 'scene' ? '批注此场景' : '批注整个评审', exact: true }).tap()
+      await page.locator('.file-menu > summary').tap()
+      await page.getByRole('button', { name: scope === 'scene' ? '批注此场景' : '批注整个评审', exact: true }).tap()
       const editor = page.getByRole('dialog', { name: '节点讨论', exact: true })
       await editor.getByLabel('问题与预期行为').fill(`手机范围批注：${scope}`)
       await editor.getByRole('button', { name: '添加批注', exact: true }).tap()
@@ -211,7 +208,7 @@ test.describe('mobile reading actions', () => {
     }
   })
 
-  test('returns from overview to reading and keeps display settings reachable', async ({ page }, info) => {
+  test('returns from overview to reading and keeps entry and legend reachable', async ({ page }, info) => {
     await page.goto('/')
     await page.locator('.canvas[data-viewport-ready="true"]').waitFor({ state: 'visible' })
     await readingMetrics(page, info, 'before-overview')
@@ -233,24 +230,12 @@ test.describe('mobile reading actions', () => {
     expect(reading.zoom).toBeGreaterThan(overview.zoom)
     await expect(page.locator('.react-flow__node[data-id="upgrade-start"]')).toBeInViewport({ ratio: 1 })
 
-    const settings = page.getByText('显示设置', { exact: true })
-    await expect(settings).toBeInViewport({ ratio: 1 })
-    await settings.tap()
-    const appearance = page.getByRole('group', { name: '节点显示方式', exact: true })
-    await expect(appearance).toBeInViewport({ ratio: 1 })
-    await appearance.getByRole('button', { name: '多样式', exact: true }).tap()
-    await expect(page.locator('.canvas')).toHaveAttribute('data-node-appearance', 'distinct')
-
-    await settings.tap()
-    await page.locator('summary[aria-label="画布工具"]').tap()
-    const select = page.getByRole('button', { name: '框选', exact: true })
-    await expect(select).toBeInViewport({ ratio: 1 })
-    await select.tap()
-    await page.locator('summary[aria-label="画布工具"]').tap()
-    await expect(select).toHaveAttribute('aria-pressed', 'true')
-    await page.getByRole('button', { name: '浏览', exact: true }).tap()
-    await page.locator('summary[aria-label="画布工具"]').tap()
-    await expect(page.getByRole('button', { name: '浏览', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    const entryBtn = page.getByRole('button', { name: '回到流程起点', exact: true })
+    await expect(entryBtn).toBeInViewport({ ratio: 1 })
+    await entryBtn.tap()
+    await expect(page.locator('.react-flow__node[data-id="upgrade-start"]')).toBeInViewport({ ratio: 0.5 })
+    await page.locator('.canvas-legend > summary').tap()
+    await expect(page.getByLabel('流程图图例', { exact: true })).toBeVisible()
   })
 
   test('round two versions remain reachable in one toolbar row after rotating a touch viewport', async ({ page, request }, info) => {
@@ -261,9 +246,9 @@ test.describe('mobile reading actions', () => {
     const initial = await readingMetrics(page, info, 'mobile-round-two')
     expect(initial.toolbar.height).toBeLessThanOrEqual(56)
     const canvas = page.locator('.canvas')
-    const tools = page.locator('summary[aria-label="画布工具"]')
-    await expect(tools).toBeInViewport({ ratio: 1 })
-    await tools.tap()
+    const menu = page.locator('.file-menu > summary')
+    await expect(menu).toBeInViewport({ ratio: 1 })
+    await menu.tap()
     const before = page.getByRole('button', { name: '修改前 R1', exact: true })
     const current = page.getByRole('button', { name: '当前 R2', exact: true })
     await expect(before).toBeInViewport({ ratio: 1 })
@@ -271,20 +256,18 @@ test.describe('mobile reading actions', () => {
     await before.tap()
     await expect(canvas).toHaveAttribute('data-readonly', 'true')
     await expect(canvas).toHaveAttribute('data-viewport-ready', 'true')
-    if (await tools.evaluate(element => element.closest('details')?.open)) await tools.tap()
     await expect(page.locator('.react-flow__node[data-id="upgrade-start"]')).toBeInViewport({ ratio: 1 })
 
     await page.setViewportSize({ width: 684, height: 584 })
     const rotated = await readingMetrics(page, info, 'rotated-round-two')
     expect(rotated.toolbar.height).toBeLessThanOrEqual(56)
     expect(rotated.renderedTitleSize).toBeGreaterThanOrEqual(12)
-    await tools.tap()
+    await menu.tap()
     await expect(current).toBeInViewport({ ratio: 1 })
     await expect(before).toHaveAttribute('aria-pressed', 'true')
     await current.tap()
     await expect(canvas).not.toHaveAttribute('data-readonly', 'true')
     await expect(canvas).toHaveAttribute('data-viewport-ready', 'true')
-    if (await tools.evaluate(element => element.closest('details')?.open)) await tools.tap()
     await expect(page.locator('.react-flow__node[data-id="upgrade-start"]')).toContainText('第二轮：失败时保持资源不变。')
     await page.getByRole('button', { name: '讨论：发起套餐升级（1 条）', exact: true }).tap()
     const discussion = page.getByRole('dialog', { name: '节点讨论', exact: true })
@@ -303,38 +286,26 @@ for (const viewport of [
   test.describe(`focus-popup-${viewport.width}`, () => {
     test.use({ viewport, deviceScaleFactor: 3, isMobile: true, hasTouch: true })
 
-    test('keeps all tool labels and icons inside their own controls through focus and panel changes', async ({ page }, info) => {
-      const tools = page.locator('summary[aria-label="画布工具"]')
+    test('keeps all island icons inside their own controls through focus and panel changes', async ({ page }, info) => {
       const panel = page.getByRole('button', { name: /^评审面板/ })
       for (const colorScheme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme })
         await page.goto('/')
         await page.locator('.canvas[data-viewport-ready="true"]').waitFor({ state: 'visible' })
-        await tools.tap()
         await expectToolContentsInsideControls(page, info, `${colorScheme}-panel-closed-unselected`)
-        await tools.tap()
 
         await panel.tap()
-        await tools.tap()
         await expectToolContentsInsideControls(page, info, `${colorScheme}-panel-open-unselected`)
-        await tools.tap()
         await panel.tap()
         await page.locator('.react-flow__node[data-id="upgrade-start"] .node-title').tap()
-        await tools.tap()
         await expectToolContentsInsideControls(page, info, `${colorScheme}-node-selected`)
-        await expect(page.getByRole('button', { name: '定位当前选择', exact: true })).toBeVisible()
-        await expect(page.getByRole('button', { name: '清除选择', exact: true })).toBeVisible()
 
         await page.getByRole('button', { name: '专注画布', exact: true }).tap()
         await expect(page.locator('.app-shell')).toHaveClass(/is-focused/)
-        await tools.tap()
         await expectToolContentsInsideControls(page, info, `${colorScheme}-focus-entered`)
         await page.getByRole('button', { name: '退出专注', exact: true }).tap()
         await expect(page.locator('.app-shell')).not.toHaveClass(/is-focused/)
-        await tools.tap()
         await expectToolContentsInsideControls(page, info, `${colorScheme}-focus-exited`)
-        await page.getByRole('button', { name: '清除选择', exact: true }).tap()
-        await expect(page.locator('.react-flow__node.selected')).toHaveCount(0)
       }
     })
   })

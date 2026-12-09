@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDownToLine, ArrowRight, ChevronDown, ChevronRight, Circle, Focus, Hand, Info, ListChecks, Maximize2, MessageSquare, MousePointer2, PanelLeftClose, PanelLeftOpen, Scan, SlidersHorizontal, Upload, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowRight, Check, ChevronDown, Circle, FolderKanban, Info, ListChecks, MessageSquare, Minimize2, MousePointer2, PanelLeftClose, PanelLeftOpen, Plus, Search, Upload, X } from 'lucide-react'
 import logoUrl from './assets/logo.svg'
 import type { CommentDraft, CommentStatus, ReviewChanges, ReviewDocument, ReviewRecord, Target } from './types.ts'
-import { addComment, addReply, editDiscussion as updateDiscussion, getChanges, parseReview, rebaseReview, serializeReview, setCommentStatus, targetExists, targetLabel, targetSceneId } from './model.ts'
+import { addComment, addReply, deleteDiscussion as removeDiscussion, editDiscussion as updateDiscussion, getChanges, parseReview, rebaseReview, serializeReview, setCommentStatus, targetExists, targetLabel, targetSceneId } from './model.ts'
 import { createApprovalRecord, createFeedbackPackage, draftKey, editableLocalDiscussion, makeDraft, parseDrafts, parseRecordHistory, parseReviewRecord, pendingFeedback, withDraft } from './workspace.ts'
 import GraphCanvas from './GraphCanvas.tsx'
 import type { GraphCanvasHandle } from './GraphCanvas.tsx'
-import type { NodeAppearance } from './GraphLegend.tsx'
 import CommentComposer from './CommentComposer.tsx'
 import type { InspectionTab } from './CommentComposer.tsx'
+import CommandPalette from './CommandPalette.tsx'
 import TargetDetails from './TargetDetails.tsx'
 import NodeCodeDiff from './NodeCodeDiff.tsx'
 import type { DiffContext } from './precompute.ts'
@@ -20,11 +20,12 @@ import { getRevisionChanges, graphVersionLabel } from './revisions.ts'
 import { cleanupSession, currentPendingFeedback, listSessions, recordRequest, sessionRequest } from './session-client.ts'
 import RevisionControls, { RevisionChangesPanel } from './RevisionControls.tsx'
 import CommentThreads from './CommentThreads.tsx'
-import AppearanceMenu from './AppearanceMenu.tsx'
-import { translateError, useI18n } from './i18n.ts'
+import AppearanceMenu, { readColorMode, setGlobalColorMode, toggleEffectiveColorMode } from './AppearanceMenu.tsx'
+import { setLocale, translateError, useI18n } from './i18n.ts'
 import { ariaShortcut, formatShortcut } from './shortcuts.ts'
 import type { ShortcutAction } from './shortcuts.ts'
-import { useShortcutSettings, useShortcuts } from './use-shortcuts.ts'
+import { hydrateShortcutBindings, useShortcutSettings, useShortcuts } from './use-shortcuts.ts'
+import { fetchServerPreferences, saveServerPreferences } from './preferences.ts'
 
 type Message = string | { source: string; error: string }
 
@@ -33,8 +34,9 @@ const STORAGE_PREFIX = 'logic-margin:review:'
 const ACTIVE_KEY = 'logic-margin:active'
 const DRAFTS_KEY = SESSION_ID ? `logic-margin:session:${SESSION_ID}:drafts` : 'logic-margin:drafts'
 const HISTORY_KEY = 'logic-margin:record-history'
-const NODE_APPEARANCE_KEY = 'logic-margin:node-appearance'
 const CODE_LAYOUT_KEY = 'logic-margin:code-layout'
+const MINIMAP_KEY = 'logic-margin:minimap'
+const NODE_CODE_KEY = 'logic-margin:node-code'
 const TASK_PIPELINE_PATH = '/reviews/task-pipeline.logic-margin.json'
 const HAS_BUNDLED_PIPELINE_REVIEW = import.meta.env.VITE_LOGIC_MARGIN_PACKAGED !== 'true'
 const EMPTY_CHANGES: ReviewChanges = { added: [], changed: [], removed: [] }
@@ -81,6 +83,7 @@ export default function App() {
   const { t, locale } = useI18n()
   const { bindings } = useShortcutSettings()
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [commandOpen, setCommandOpen] = useState(false)
   function shortcutProps(action: ShortcutAction, label: string) {
     const binding = bindings[action]
     return { title: binding ? `${label} · ${formatShortcut(binding)}` : label, 'aria-keyshortcuts': binding ? ariaShortcut(binding) : undefined }
@@ -154,21 +157,11 @@ export default function App() {
   windowTargetsRef.current = windowTargets
   const windowDocked = docked && !!windowTargets
   const sidebarWidths = useSidebarWidths(navOpen && !focusMode, panelOpen && !focusMode)
-  const compactCanvasTools = compactToolbar || sidebarWidths.canvasWidth < 780
   const [point, setPoint] = useState<{ x: number; y: number } | undefined>()
   const [position, setPosition] = useState({ left: 12, top: 12 })
   const origin = useRef<HTMLElement | null>(null)
   const discussionOrigin = useRef<HTMLElement | null>(null)
   const [mode, setMode] = useState<'pan' | 'select'>('pan')
-  const [nodeAppearance, setNodeAppearance] = useState<NodeAppearance>(() => {
-    try { return localStorage.getItem(NODE_APPEARANCE_KEY) === 'distinct' ? 'distinct' : 'plain' }
-    catch { return 'plain' }
-  })
-  const changeNodeAppearance = useCallback((appearance: NodeAppearance) => {
-    setNodeAppearance(appearance)
-    try { localStorage.setItem(NODE_APPEARANCE_KEY, appearance) }
-    catch { /* Display preferences must not block reviewing when storage is unavailable. */ }
-  }, [])
   const [codeSplit, setCodeSplit] = useState(() => {
     try { return localStorage.getItem(CODE_LAYOUT_KEY) !== 'unified' }
     catch { return true }
@@ -178,12 +171,31 @@ export default function App() {
     try { localStorage.setItem(CODE_LAYOUT_KEY, split ? 'split' : 'unified') }
     catch { /* Reading preferences stay usable when storage is unavailable. */ }
   }, [])
+  const [showMinimap, setShowMinimap] = useState(() => {
+    try { return localStorage.getItem(MINIMAP_KEY) === 'true' }
+    catch { return false }
+  })
+  const changeShowMinimap = useCallback((show: boolean) => {
+    setShowMinimap(show)
+    try { localStorage.setItem(MINIMAP_KEY, String(show)) }
+    catch { /* Ignore unavailable storage */ }
+  }, [])
+  const [showNodeCode, setShowNodeCode] = useState(() => {
+    try { return localStorage.getItem(NODE_CODE_KEY) !== 'false' }
+    catch { return true }
+  })
+  const changeShowNodeCode = useCallback((show: boolean) => {
+    setShowNodeCode(show)
+    try { localStorage.setItem(NODE_CODE_KEY, String(show)) }
+    catch { /* Ignore unavailable storage */ }
+  }, [])
   const [importChanges, setChanges] = useState(EMPTY_CHANGES)
   const [submitting, setSubmitting] = useState(false)
   const [loadingTaskPipeline, setLoadingTaskPipeline] = useState(false)
   const [sessionAction, setSessionAction] = useState(false)
   const [tasksOpen, setTasksOpen] = useState(false)
   const [tasks, setTasks] = useState<SessionSummary[]>([])
+  const [taskFilter, setTaskFilter] = useState<'all' | 'active' | 'approved' | 'archived'>('all')
   const [taskPurpose, setTaskPurpose] = useState('')
   const [taskContext, setTaskContext] = useState('')
   const [taskAutoArchive, setTaskAutoArchive] = useState(false)
@@ -195,6 +207,45 @@ export default function App() {
   const exampleController = useRef<AbortController | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const graph = useRef<GraphCanvasHandle>(null)
+
+  const savePreferencesToServer = useCallback(async () => {
+    try {
+      const ok = await saveServerPreferences({
+        mode: readColorMode(),
+        locale,
+        codeSplit,
+        showMinimap,
+        showNodeCode,
+        shortcuts: { ...bindings },
+        sidebarLeft: Math.round(sidebarWidths.left),
+        sidebarRight: Math.round(sidebarWidths.right),
+      })
+      return ok ? '已保存到本机服务' : '本机服务暂不可用'
+    } catch {
+      return '本机服务暂不可用'
+    }
+  }, [locale, codeSplit, showMinimap, showNodeCode, bindings, sidebarWidths.left, sidebarWidths.right])
+
+  const loadPreferencesFromServer = useCallback(async () => {
+    try {
+      const prefs = await fetchServerPreferences()
+      if (!prefs) return '本机服务暂不可用'
+      if (!Object.keys(prefs).length) return '本机服务尚未保存偏好'
+      if (prefs.mode === 'system' || prefs.mode === 'light' || prefs.mode === 'dark') setGlobalColorMode(prefs.mode)
+      if (prefs.locale === 'zh-CN' || prefs.locale === 'en') setLocale(prefs.locale)
+      if (typeof prefs.codeSplit === 'boolean') changeCodeSplit(prefs.codeSplit)
+      if (typeof prefs.showMinimap === 'boolean') changeShowMinimap(prefs.showMinimap)
+      if (typeof prefs.showNodeCode === 'boolean') changeShowNodeCode(prefs.showNodeCode)
+      if (prefs.shortcuts && typeof prefs.shortcuts === 'object') hydrateShortcutBindings(prefs.shortcuts)
+      if (typeof prefs.sidebarLeft === 'number' || typeof prefs.sidebarRight === 'number') {
+        sidebarWidths.hydrate(prefs.sidebarLeft, prefs.sidebarRight)
+      }
+      return '已从本机服务载入偏好'
+    } catch {
+      return '本机服务暂不可用'
+    }
+  }, [changeCodeSplit, changeShowMinimap, changeShowNodeCode, sidebarWidths])
+
   const canNavigateReview = useCallback(() => {
     const input = document.querySelector<HTMLTextAreaElement>('.discussion-edit[data-unsaved="true"] textarea')
     if (!input) return true
@@ -220,8 +271,8 @@ export default function App() {
   const graphSelection = useCallback((targets: Target[]) => {
     if (!canNavigateReview()) return
     setSelection(targets)
-    const windowTargets = windowTargetsRef.current
-    if (!windowTargets || targets.length !== 1 || targets[0].kind !== 'node' || windowTargets.length === 1 && keyOf(windowTargets[0]) === keyOf(targets[0])) return
+    const activeTargets = windowTargetsRef.current
+    if (!activeTargets || targets.length !== 1 || targets[0].kind !== 'node' || activeTargets.length === 1 && keyOf(activeTargets[0]) === keyOf(targets[0])) return
     discussionOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     resetReviewNavigation(); setComposer(null); setDiscussionTargets(targets); setThreadId(null); setPoint(undefined)
   }, [resetReviewNavigation, canNavigateReview])
@@ -281,6 +332,60 @@ export default function App() {
   const visibleComments = useMemo(() => review.comments.filter(comment => activeFilter === 'all' || comment.status === activeFilter), [review.comments, activeFilter])
   const editableDiscussion = useMemo(() => SESSION_ID ? session.session?.editableDiscussion ?? { comments: [], replies: [] }
     : editableLocalDiscussion(review, history), [review, history, session.session])
+
+  // Per-scene status telemetry for the Left Scene Rail ("审阅微轨")
+  const sceneStats = useMemo(() => {
+    const stats = new Map<string, { steps: number; open: number; needsReview: number; totalComments: number; changed: number }>()
+    for (const item of displayReview.scenes) {
+      stats.set(item.id, { steps: 0, open: 0, needsReview: 0, totalComments: 0, changed: 0 })
+    }
+    for (const node of displayReview.nodes) {
+      const entry = stats.get(node.sceneId)
+      if (entry) entry.steps++
+    }
+    for (const comment of review.comments) {
+      const touched = new Set<string>()
+      for (const target of comment.targets) {
+        const sId = targetSceneId(displayReview, target)
+        if (sId) touched.add(sId)
+      }
+      for (const sId of touched) {
+        const entry = stats.get(sId)
+        if (!entry) continue
+        entry.totalComments++
+        if (comment.status === 'needs-review') entry.needsReview++
+        else if (comment.status === 'open') entry.open++
+      }
+    }
+    for (const target of [...graphChanges.added, ...graphChanges.changed, ...graphChanges.removed]) {
+      const sId = targetSceneId(displayReview, target)
+      const entry = sId ? stats.get(sId) : undefined
+      if (entry) entry.changed++
+    }
+    return stats
+  }, [displayReview, review.comments, graphChanges])
+
+  // Count linked code files for the active inspected targets
+  const windowEvidenceCount = useMemo(() => {
+    if (!windowTargets?.length) return 0
+    const seen = new Set<string>()
+    for (const target of windowTargets) {
+      if (target.kind === 'node') {
+        const node = displayReview.nodes.find(item => item.id === target.id)
+        for (const ev of node?.evidence ?? []) seen.add(`${ev.path}:${ev.symbol}:${ev.startLine}`)
+      } else if (target.kind === 'edge') {
+        const edge = displayReview.edges.find(item => item.id === target.id)
+        if (edge) {
+          for (const nid of [edge.source, edge.target]) {
+            const node = displayReview.nodes.find(item => item.id === nid)
+            for (const ev of node?.evidence ?? []) seen.add(`${ev.path}:${ev.symbol}:${ev.startLine}`)
+          }
+        }
+      }
+    }
+    return seen.size
+  }, [windowTargets, displayReview])
+
   useEffect(() => {
     if (filter === null && panelOpen && tab === 'comments' && (!SESSION_ID || session.ready)) setFilter(activeFilter)
   }, [filter, panelOpen, tab, session.ready, activeFilter])
@@ -377,7 +482,7 @@ export default function App() {
   }, [history, recovery.history])
   useEffect(() => {
     if (!status) return
-    const timer = setTimeout(() => setStatus(''), 6000)
+    const timer = setTimeout(() => setStatus(''), 5000)
     return () => clearTimeout(timer)
   }, [status])
 
@@ -433,7 +538,7 @@ export default function App() {
   }, [discussionTargets, compactToolbar])
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
-      if (settingsOpen || tasksOpen || document.querySelector('dialog[open]')) return
+      if (settingsOpen || tasksOpen || commandOpen || document.querySelector('dialog[open]')) return
       if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229 || event.repeat || event.defaultPrevented) return
       if (navOpen && compactToolbar) { setNavOpen(false); return }
       const menu = document.querySelector<HTMLDetailsElement>('details.workspace-menu[open]')
@@ -445,7 +550,7 @@ export default function App() {
       if (navOpen && matchMedia('(max-width: 900px)').matches) setNavOpen(false)
     }
     function outside(event: PointerEvent) {
-      if (settingsOpen || tasksOpen || document.querySelector('dialog[open]')) return
+      if (settingsOpen || tasksOpen || commandOpen || document.querySelector('dialog[open]')) return
       if (!(event.target instanceof Element)) return
       document.querySelectorAll<HTMLDetailsElement>('details.workspace-menu[open]').forEach(menu => { if (!menu.contains(event.target as Node)) menu.open = false })
       if (!discussionTargets && composer && !docked && !event.target.closest('[data-composer], [data-keep-composer]')) setComposer(null)
@@ -453,7 +558,7 @@ export default function App() {
     window.addEventListener('keydown', keydown)
     document.addEventListener('pointerdown', outside)
     return () => { window.removeEventListener('keydown', keydown); document.removeEventListener('pointerdown', outside) }
-  }, [!!composer, discussionTargets, docked, focusMode, submitting, navOpen, compactToolbar, settingsOpen, tasksOpen])
+  }, [!!composer, discussionTargets, docked, focusMode, submitting, navOpen, compactToolbar, settingsOpen, tasksOpen, commandOpen])
   useEffect(() => {
     if (!threadId || !(discussionTargets || panelOpen)) return
     if (discussionTargets && windowTab !== 'comments') { pendingThreadScroll.current = threadId; return }
@@ -475,6 +580,7 @@ export default function App() {
     if (SESSION_ID) session.enqueue(latestReview.current, complete)
     latestReview.current = complete; setReview(complete)
   }, [session.enqueue, taskBaseline])
+
   async function startSession() {
     setSessionAction(true)
     try {
@@ -500,7 +606,7 @@ export default function App() {
     if (!canNavigateReview()) return
     closeMenus(); closeComposer(false)
     const context = session.session?.scope?.context ?? ''
-    setTaskContext(context); setTaskPurpose(''); setTaskAutoArchive(false); setDeletingTask(null); setTasksOpen(true)
+    setTaskContext(context); setTaskPurpose(''); setTaskAutoArchive(false); setDeletingTask(null); setTaskFilter('all'); setTasksOpen(true)
     void refreshTasks(context)
   }
   function taskHasLocalWork(id: string) {
@@ -573,7 +679,7 @@ export default function App() {
   }, [])
   const closeDiscussion = useCallback((restore = true) => {
     if (!canNavigateReview()) return false
-    resetReviewNavigation(); setDiscussionTargets(null); closeComposer(false)
+    resetReviewNavigation(); setDiscussionTargets(null); setDocked(false); closeComposer(false)
     if (restore) requestAnimationFrame(() => {
       const target = discussionOrigin.current?.isConnected ? discussionOrigin.current : document.querySelector<HTMLElement>('.inspector.is-open .inspector-tabs button[aria-pressed="true"]') ?? document.querySelector<HTMLElement>('.panel-toggle')
       target?.focus({ preventScroll: true })
@@ -681,14 +787,25 @@ export default function App() {
       requestAnimationFrame(() => graph.current?.focusTargets(targets))
     } catch (error) { setNotice({ source: '定位历史流程失败：{error}', error: error instanceof Error ? error.message : '请重试' }) }
   }, [review, session.session, session.loadSnapshot, activeRound, canNavigateReview])
-  const openInspection = useCallback((targets: Target[], at?: { x: number; y: number }, tab: InspectionTab = 'comments') => {
+  const openInspection = useCallback((targets: Target[], at?: { x: number; y: number }, tab: InspectionTab = 'comments', forceDock?: boolean, keepFlow = false) => {
     if (!canNavigateReview()) return
     resetReviewNavigation()
     discussionOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setComposer(null); setDiscussionTargets(targets); setWindowTab(tab); setPoint(at); setThreadId(null)
-    setSelection(targets); stopFlow()
-    if (docked) { setFocusMode(false); setPanelOpen(true) }
+    setSelection(targets)
+    if (!keepFlow) stopFlow()
+    const shouldDock = forceDock ?? (docked || !at)
+    if (shouldDock) { setDocked(true); setFocusMode(false); setPanelOpen(true) }
   }, [docked, stopFlow, resetReviewNavigation, canNavigateReview])
+
+  // Unified right drawer opens directly on single-click of a node on desktop (outside focus mode).
+  const handleNodeActivate = useCallback((target: Target) => {
+    if (compactToolbar || focusMode || mode !== 'pan') return
+    if (!canNavigateReview()) return
+    const nextTab = windowTargetsRef.current ? windowTab : 'comments'
+    openInspection([target], undefined, nextTab, true, true)
+  }, [compactToolbar, focusMode, mode, canNavigateReview, windowTab, openInspection])
+
   const openComposer = useCallback((targets: Target[], at?: { x: number; y: number }, replyTo?: string, inDiscussion = false) => {
     if (historical) { setStatus('历史流程只读，请回到当前版本继续讨论。'); return }
     if (!inDiscussion && !canNavigateReview()) return
@@ -713,10 +830,32 @@ export default function App() {
       setStatus('')
     } catch (error) { setNotice(error instanceof Error ? error.message : '无法打开编辑器') }
   }, [review, historical, stopFlow, viewBaseline, baselinePlanning, taskBaseline, docked, resetReviewNavigation, visibleComments, session.session?.round, canNavigateReview])
+
   const openDiscussionComposer = useCallback((targets: Target[], at?: { x: number; y: number }, replyTo?: string) => {
     openComposer(targets, at, replyTo, true)
     if (replyTo) setThreadId(replyTo)
   }, [openComposer])
+
+  // Cite a code range or line directly into the current node's margin comment draft.
+  const citeCodeInComment = useCallback((citation: string) => {
+    if (historical || sessionBlocked || !windowTargets?.length) return
+    try {
+      const basis = viewBaseline || baselinePlanning ? 'baseline' : undefined
+      const draftReview = taskBaseline ? { ...review, baseline: taskBaseline } : review
+      const key = draftKey(draftReview, windowTargets, composer?.replyTo, basis)
+      const existing = composer?.key === key ? composer : draftsRef.current.find(item => item.key === key)
+      const baseBody = existing?.body ?? ''
+      const nextBody = baseBody ? `${baseBody}${baseBody.endsWith('\n') || baseBody.endsWith(' ') ? '' : ' '}${citation} ` : `${citation} `
+      const nextDraft = existing
+        ? { ...existing, body: nextBody, updatedAt: new Date().toISOString() }
+        : makeDraft(draftReview, windowTargets, nextBody, undefined, basis)
+      setComposer(nextDraft)
+      remember(nextDraft)
+      setWindowTab('comments')
+      setStatus('已插入代码引用。')
+    } catch (error) { setNotice(error instanceof Error ? error.message : '无法打开编辑器') }
+  }, [historical, sessionBlocked, windowTargets, viewBaseline, baselinePlanning, taskBaseline, review, composer])
+
   const visitReviewItem = useCallback(async (id: string, { targets: requestedTargets, followOrigin = true, keepTab = true }: {
     targets?: Target[]; followOrigin?: boolean; keepTab?: boolean
   } = {}) => {
@@ -814,6 +953,17 @@ export default function App() {
       setStatus('讨论修改已保存。')
       return null
     } catch (error) { return error instanceof Error ? error.message : '批注保存失败' }
+  }
+  function deleteDiscussion(commentId: string, replyId?: string): string | null {
+    if (historical || sessionBlocked) return '请回到当前版本并等待同步完成后保存'
+    if (replyId ? !editableDiscussion.replies.some(reply => reply.commentId === commentId && reply.replyId === replyId)
+      : !editableDiscussion.comments.includes(commentId)) return '只能撤回本轮尚未提交的讨论内容'
+    try {
+      replaceReview(removeDiscussion(latestReview.current, commentId, replyId))
+      if (!replyId && threadId === commentId) setThreadId(null)
+      setStatus('讨论已撤回。')
+      return null
+    } catch (error) { return error instanceof Error ? error.message : '讨论撤回失败' }
   }
   function applyImport(payload: unknown) {
     if (Array.isArray(payload)) {
@@ -968,10 +1118,12 @@ export default function App() {
     if (!hasFeedback && unresolved.length) startReview()
     else setSubmitting(true)
   }
-  useShortcuts(settingsOpen || tasksOpen || submitting ? {} : {
+
+  useShortcuts(settingsOpen || tasksOpen || commandOpen || submitting ? {} : {
     taskManager: openTasks,
     ...(!SESSION_ID || session.ready && session.availability === 'active' ? {
       settings: () => changeSettingsOpen(true),
+      commandPalette: () => { closeMenus(); setCommandOpen(true) },
       toggleNavigation,
       toggleInspector,
       previousScene: () => {
@@ -988,6 +1140,7 @@ export default function App() {
       selectMode: () => setMode('select'),
       fitGraph: () => graph.current?.fitGraph(),
       readingView: () => graph.current?.readingView(),
+      locateEntry: () => graph.current?.focusEntry(),
       zoomIn: () => graph.current?.zoomIn(),
       zoomOut: () => graph.current?.zoomOut(),
       focusCanvas: toggleFocus,
@@ -1016,11 +1169,18 @@ export default function App() {
     } : {}),
   })
 
+  const filteredTasks = useMemo(() => tasks.filter(task => {
+    if (taskFilter === 'active') return !task.archivedAt && task.phase !== 'approved'
+    if (taskFilter === 'approved') return !task.archivedAt && task.phase === 'approved'
+    if (taskFilter === 'archived') return !!task.archivedAt
+    return true
+  }), [tasks, taskFilter])
+
   const taskManager = <dialog ref={tasksDialog} className="task-manager" aria-labelledby="task-manager-title" onCancel={event => { event.preventDefault(); setTasksOpen(false) }}>
-    <header className="task-manager-heading"><h2 id="task-manager-title">{t('评审任务')}</h2><button className="button icon-button" aria-label={t('关闭评审任务')} onClick={() => setTasksOpen(false)}><X size={16} /></button></header>
-    <p>{t('每个任务独立保存目的、批注和轮次。更换审查目的时，请建立新任务。')}</p>
+    <header className="task-manager-heading"><h2 id="task-manager-title">{t('评审任务')}</h2><button className="button subtle icon-button" aria-label={t('关闭评审任务')} onClick={() => setTasksOpen(false)}><X size={16} /></button></header>
+    <p className="muted">{t('每个任务独立保存目的、批注和轮次。更换审查目的时，请建立新任务。')}</p>
     {taskError && <p className="task-error" role="alert">{translateError(taskError, locale)}</p>}
-    {session.session && <section className="detail-section"><h3>{t('当前任务')}</h3><p>{session.session.scope?.purpose ?? t('旧任务未单独记录审查目的')}</p>{session.session.scope?.context && <p className="muted">{t('关联会话：{context}', { context: session.session.scope.context })}</p>}<p className="muted">{session.session.cleanupPolicy === 'archive-on-approval' ? t('Agent 收到最终通过结果后自动归档') : t('完成后手动清理')}</p></section>}
+    {session.session && <section className="detail-section current-task-card"><h3>{t('当前任务')}</h3><p>{session.session.scope?.purpose ?? t('旧任务未单独记录审查目的')}</p>{session.session.scope?.context && <p className="muted">{t('关联会话：{context}', { context: session.session.scope.context })}</p>}<p className="muted">{session.session.cleanupPolicy === 'archive-on-approval' ? t('Agent 收到最终通过结果后自动归档') : t('完成后手动清理')}</p></section>}
     <details className="new-task" open={!SESSION_ID}><summary>{t('基于当前流程建立任务')}</summary><form className="task-form" onSubmit={event => { event.preventDefault(); void startSession() }}>
       <label htmlFor="task-purpose">{t('审查目的')}</label><textarea id="task-purpose" required maxLength={10000} rows={2} value={taskPurpose} onChange={event => setTaskPurpose(event.target.value)} placeholder={t('例如：只核对票券扣除时机与失败分支')} />
       <label htmlFor="task-context">{t('关联会话（可选）')}</label><input id="task-context" maxLength={1000} value={taskContext} onChange={event => setTaskContext(event.target.value)} placeholder={t('同一段 Agent 对话或工作事项')} />
@@ -1028,11 +1188,30 @@ export default function App() {
       <p className="muted">{t('沿用当前流程图，批注与评审历史从空白开始。原任务和草稿保留。')}</p>
       <button className="button primary" type="submit" disabled={sessionAction || taskBusy || (!!SESSION_ID && session.availability !== 'active') || !taskPurpose.trim()}>{sessionAction ? t('正在建立…') : t('建立独立评审')}</button>
     </form></details>
-    <section className="task-list" aria-label={t('独立评审任务列表')}><div className="task-manager-heading"><h3>{t('相关任务')}</h3><button className="button" disabled={taskBusy} onClick={() => void refreshTasks()}>{taskBusy ? t('正在读取…') : t('刷新任务列表')}</button></div>
-      {!tasks.length && !taskBusy && <p className="muted">{t('尚无相关任务。')}</p>}
-      {tasks.map(task => <article className="task-entry" key={task.id} aria-label={task.scope?.purpose ?? task.title}>
-        <strong>{task.scope?.purpose ?? task.title}{task.id === SESSION_ID ? t(' · 当前任务') : ''}</strong>{task.scope?.purpose && <p>{task.title}</p>}
-        <p className="muted">{t(graphVersionLabel(task, task.round))} · {t(task.archivedAt ? '已归档' : phaseLabels[task.phase])}{task.scope?.context ? ` · ${task.scope.context}` : ''}</p>
+    <section className="task-list" aria-label={t('独立评审任务列表')}>
+      <div className="task-manager-heading">
+        <h3>{t('相关任务')}</h3>
+        <button className="button subtle" disabled={taskBusy} onClick={() => void refreshTasks()}>{taskBusy ? t('正在读取…') : t('刷新任务列表')}</button>
+      </div>
+      {!!tasks.length && <div className="comment-filter task-status-filter" role="group" aria-label={t('筛选批注')}>
+        {([['all', '全部'], ['active', '进行中'], ['approved', '已通过'], ['archived', '已归档']] as const).map(([key, label]) => (
+          <button key={key} type="button" className={taskFilter === key ? 'active' : ''} aria-pressed={taskFilter === key} onClick={() => setTaskFilter(key)}>{t(label)}</button>
+        ))}
+      </div>}
+      {!filteredTasks.length && !taskBusy && <p className="muted">{t('尚无相关任务。')}</p>}
+      {filteredTasks.map(task => <article className={`task-entry${task.id === SESSION_ID ? ' is-current' : ''}`} key={task.id} aria-label={task.scope?.purpose ?? task.title}>
+        <div className="task-entry-top">
+          <strong>{task.scope?.purpose ?? task.title}{task.id === SESSION_ID ? t(' · 当前任务') : ''}</strong>
+          <span className={`badge task-phase-${task.archivedAt ? 'archived' : task.phase}`}>{t(task.archivedAt ? '已归档' : phaseLabels[task.phase])}</span>
+        </div>
+        {task.scope?.purpose && <p className="task-entry-title">{task.title}</p>}
+        <div className="task-entry-stats">
+          <span className="muted">{t(graphVersionLabel(task, task.round))}</span>
+          {task.sceneCount !== undefined && task.nodeCount !== undefined && <span className="muted">{t('{count} 场景 · {nodes} 步骤', { count: task.sceneCount, nodes: task.nodeCount })}</span>}
+          {!!task.needsReviewCount && <span className="badge warning">{t('{count} 待复核', { count: task.needsReviewCount })}</span>}
+          {!!task.unresolvedCount && !task.needsReviewCount && <span className="badge">{t('{count} 待处理', { count: task.unresolvedCount })}</span>}
+          {task.scope?.context && <span className="muted">{task.scope.context}</span>}
+        </div>
         <div className="task-actions">{task.archivedAt ? <button className="button" disabled={taskBusy} onClick={() => void restoreTask(task)}>{t('恢复任务')}</button> : <a className="button" href={`/?session=${encodeURIComponent(task.id)}`}>{t('打开任务')}</a>}
           <details className="task-options"><summary className="button subtle">{t('更多操作')}</summary><div>
             <button className="button" disabled={taskBusy} onClick={() => { setTaskError(''); void downloadTask(task).catch(error => setTaskError(error instanceof Error ? error.message : '备份失败')) }}>{t('下载完整备份')}</button>
@@ -1052,7 +1231,7 @@ export default function App() {
     review: completeReview, session: session.session, snapshots: session.snapshots, changes,
     threadId, continuous, historical, reviewBlocked, sessionBlocked, viewRound: activeRound,
     setThreadId, showTargets, showBaseline, openComposer, closeComposer, reviewNext,
-    editableDiscussion, editDiscussion,
+    editableDiscussion, editDiscussion, deleteDiscussion,
   }
   const scopeButtons = <>
     <button className="button" onClick={() => { closeMenus(); openComposer([{ kind: 'scene', id: scene.id }]) }}>{t('批注此场景')}</button>
@@ -1060,80 +1239,178 @@ export default function App() {
   </>
 
   return <div className={`app-shell ${focusMode ? 'is-focused' : ''}`}>
+    {/* Single 52px Command Topbar */}
     <header className="topbar">
-      <button className="button icon-button nav-toggle" data-keep-composer {...shortcutProps('toggleNavigation', navOpen ? t('收起场景导航') : t('展开场景导航'))} aria-label={navOpen ? t('收起场景导航') : t('展开场景导航')} aria-expanded={navOpen} aria-controls="scene-navigation" onClick={toggleNavigation}>{navOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}</button>
-      <span className="brand-mark" title={t('LogicMargin · 逻辑旁批')}><img src={logoUrl} alt="LogicMargin" width="28" height="28" /></span>
-      <h1 className="review-title" title={review.title}>{review.title}</h1>
-      <details ref={infoRef} className="workspace-menu review-tools"><summary className="button" aria-label={t('评审信息')}><Info size={15} /><span className="button-text">{t('评审信息')}</span><ChevronDown className="menu-chevron" size={12} aria-hidden="true" /></summary>
-        <div className="review-info-card"><h2>{t('评审说明')}</h2><p className="document-description">{review.description}</p>
-          {session.session && <section className="detail-section" aria-label={t('代理评审会话')}><h3>{t('第 {round} 轮 · {phase}', { round: session.session.round, phase: t(phaseLabels[session.session.phase]) })}</h3><p>{t('审查目的：{purpose}', { purpose: session.session.scope?.purpose ?? t('旧任务未单独记录') })}</p><p>{t('批注保存到服务端，提交本轮后交给代理处理。')}</p></section>}
-          <div className="document-meta"><span className="badge">{review.revision}</span>{review.snapshot.dirty && <span className="badge warning">{t('包含未提交改动')}</span>}{approved && <span className="badge">{t('本轮已通过')}</span>}</div>
-          {!!(changes.added.length + changes.changed.length + changes.removed.length) && <div className="revision-banner"><strong>{t('已载入新版流程')}</strong><p>{t('新增 {added} 项，变化 {changed} 项，移除 {removed} 项。原批注已保留，请复核受影响意见。', { added: changes.added.length, changed: changes.changed.length, removed: changes.removed.length })}</p></div>}
-          <h3>{t('已展示')}</h3><ul className="coverage-list">{review.coverage.included.map(item => <li key={item}>{item}</li>)}</ul>{!!review.coverage.excluded.length && <><h3>{t('尚未覆盖')}</h3><ul className="coverage-list">{review.coverage.excluded.map(item => <li key={item}>{item}</li>)}</ul></>}<p>{review.coverage.note}</p>
-          <details className="technical-info"><summary>{t('技术信息')}</summary><p>{review.snapshot.repository}<br />{t('代码 {commit}', { commit: review.snapshot.commit })}<br />{t('采集于 {date}', { date: new Date(review.snapshot.capturedAt).toLocaleString(locale) })}</p><p>{t('快照指纹')} <code>{review.snapshot.fingerprint}</code></p>{session.session && <><p>{t('任务 ID')} <code>{session.session.id}</code></p>{session.session.scope?.context && <p>{t('关联会话：{context}', { context: session.session.scope.context })}</p>}</>}</details>
+      <div className="topbar-start">
+        <button className="button subtle icon-button nav-toggle" data-keep-composer {...shortcutProps('toggleNavigation', navOpen ? t('收起场景导航') : t('展开场景导航'))} aria-label={navOpen ? t('收起场景导航') : t('展开场景导航')} aria-expanded={navOpen} aria-controls="scene-navigation" onClick={toggleNavigation}>{navOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}</button>
+        <span className="brand-mark" title={t('LogicMargin · 逻辑旁批')}><img src={logoUrl} alt="LogicMargin" width="24" height="24" /></span>
+        <div className="topbar-breadcrumb">
+          <h1 className="review-title" title={review.title}>{review.title}</h1>
+          <span className="topbar-sep" aria-hidden="true">/</span>
+          <h2 className="scene-title" title={`${scene.title} · ${scene.description}`}>{scene.title}</h2>
+          <label className="mobile-scene-select"><select aria-label={t('场景')} value={scene.id} onChange={event => switchScene(event.target.value)}>{displayReview.scenes.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
         </div>
-      </details>
-      <div className="topbar-actions"><span className={`save-state ${displaySaveState.includes('失败') ? 'save-error' : ''}`} role="status"><Circle size={7} fill="currentColor" />{translateError(displaySaveState, locale)}</span>
-        <AppearanceMenu codeSplit={codeSplit} onCodeSplitChange={changeCodeSplit} open={settingsOpen} onOpenChange={changeSettingsOpen} />
+        <details ref={infoRef} className="workspace-menu review-tools"><summary className="button subtle icon-button" aria-label={t('评审信息')} title={t('评审信息')}><Info size={16} /></summary>
+          <div className="review-info-card"><h2>{t('评审说明')}</h2><p className="document-description">{review.description}</p>
+            {session.session && <section className="detail-section" aria-label={t('代理评审会话')}><h3>{t('第 {round} 轮 · {phase}', { round: session.session.round, phase: t(phaseLabels[session.session.phase]) })}</h3><p>{t('审查目的：{purpose}', { purpose: session.session.scope?.purpose ?? t('旧任务未单独记录') })}</p><p>{t('批注保存到服务端，提交本轮后交给代理处理。')}</p></section>}
+            <div className="document-meta"><span className="badge">{review.revision}</span>{review.snapshot.dirty && <span className="badge warning">{t('包含未提交改动')}</span>}{approved && <span className="badge">{t('本轮已通过')}</span>}</div>
+            {!!(changes.added.length + changes.changed.length + changes.removed.length) && <div className="revision-banner"><strong>{t('已载入新版流程')}</strong><p>{t('新增 {added} 项，变化 {changed} 项，移除 {removed} 项。原批注已保留，请复核受影响意见。', { added: changes.added.length, changed: changes.changed.length, removed: changes.removed.length })}</p></div>}
+            <h3>{t('已展示')}</h3><ul className="coverage-list">{review.coverage.included.map(item => <li key={item}>{item}</li>)}</ul>{!!review.coverage.excluded.length && <><h3>{t('尚未覆盖')}</h3><ul className="coverage-list">{review.coverage.excluded.map(item => <li key={item}>{item}</li>)}</ul></>}<p>{review.coverage.note}</p>
+            <details className="technical-info"><summary>{t('技术信息')}</summary><p>{review.snapshot.repository}<br />{t('代码 {commit}', { commit: review.snapshot.commit })}<br />{t('采集于 {date}', { date: new Date(review.snapshot.capturedAt).toLocaleString(locale) })}</p><p>{t('快照指纹')} <code>{review.snapshot.fingerprint}</code></p>{session.session && <><p>{t('任务 ID')} <code>{session.session.id}</code></p>{session.session.scope?.context && <p>{t('关联会话：{context}', { context: session.session.scope.context })}</p>}</>}</details>
+          </div>
+        </details>
+      </div>
+
+      <div className="topbar-center">
+        <button type="button" className="cmd-trigger" {...shortcutProps('commandPalette', t('打开搜索与命令面板'))} aria-label={t('打开搜索与命令面板')} onClick={() => { closeMenus(); setCommandOpen(true) }}>
+          <Search size={13} aria-hidden="true" />
+          <span className="cmd-trigger-text">{t('搜索节点、源码或批注')}</span>
+          {bindings.commandPalette && <kbd className="keycap">{formatShortcut(bindings.commandPalette)}</kbd>}
+        </button>
+
+        {!compactToolbar && <RevisionControls session={session.session ?? undefined} viewRound={activeRound} onViewRound={round => void switchRound(round)} onOpenChanges={() => openPanel('changes')}
+          baseline={hasTaskBaseline ? { showing: viewBaseline, source: comparisonSource, onSourceChange: changeComparison, onShow: () => void showBaseline() } : undefined} />}
+
+        {!historical && reviewEntryCount > 0 && <button className="button subtle review-start" data-keep-composer
+          {...shortcutProps('startReview', t('定位首条意见并打开讨论'))} aria-label={t(unresolved.length ? reviewBlocked ? '查看 {count} 条意见' : '开始复核 {count} 条意见' : '查看 {count} 条讨论', { count: reviewEntryCount })}
+          disabled={navigationBusy} onClick={startReview}><ListChecks size={14} /><span className="review-start-label">{t(reviewEntryLabel)}</span>
+          <span className="review-start-short">{t(unresolved.length ? reviewBlocked ? '查看' : '复核' : '讨论')}</span><span className="panel-count">{reviewEntryCount}</span></button>}
+      </div>
+
+      <div className="topbar-actions">
+        <span className={`save-state ${displaySaveState.includes('失败') ? 'save-error' : ''}${session.transport === 'sse' ? ' is-live' : ''}`} title={session.transport === 'sse' ? t('实时同步中') : undefined} role="status"><Circle size={7} fill="currentColor" />{translateError(displaySaveState, locale)}</span>
+
+        <button className={`button subtle panel-toggle ${panelOpen ? 'active' : ''}`} data-keep-composer {...shortcutProps('toggleInspector', t('评审面板'))} aria-label={review.comments.length ? t('评审面板 {count}', { count: review.comments.length }) : t('评审面板')} aria-expanded={panelOpen} aria-controls="node-inspector" onClick={toggleInspector}>
+          <MessageSquare size={15} />
+          <span className="panel-label">{t('评审面板')}</span>
+          {review.comments.length > 0 && <span className="panel-count">{review.comments.length}</span>}
+        </button>
+
+        <AppearanceMenu
+          codeSplit={codeSplit}
+          onCodeSplitChange={changeCodeSplit}
+          showMinimap={showMinimap}
+          onShowMinimapChange={changeShowMinimap}
+          showNodeCode={showNodeCode}
+          onShowNodeCodeChange={changeShowNodeCode}
+          onSaveServerPrefs={savePreferencesToServer}
+          onLoadServerPrefs={loadPreferencesFromServer}
+          open={settingsOpen}
+          onOpenChange={changeSettingsOpen}
+        />
+
         <input className="screen-reader-only" ref={inputRef} type="file" accept=".json,application/json" aria-label={t('导入评审文件')} onChange={event => { const file = event.target.files?.[0]; if (file) void importFile(file); event.target.value = '' }} />
-        <details className="workspace-menu file-menu"><summary className="button">{t('文件')}<ChevronDown className="menu-chevron" size={12} aria-hidden="true" /></summary><div className="menu-content">
-          {!SESSION_ID && <button className="button" onClick={() => { closeMenus(); inputRef.current?.click() }}><Upload size={15} />{t('导入评审')}</button>}
-          <button className="button" onClick={() => void exportReview()}><ArrowDownToLine size={15} />{t('导出评审')}</button>
+
+        <details className="workspace-menu file-menu"><summary className="button subtle">{t('文件')}<ChevronDown className="menu-chevron" size={12} aria-hidden="true" /></summary><div className="menu-content">
+          {compactToolbar && <div className="mobile-menu-revisions">
+            <RevisionControls session={session.session ?? undefined} viewRound={activeRound} onViewRound={round => { closeMenus(); void switchRound(round) }} onOpenChanges={() => { closeMenus(); openPanel('changes') }}
+              baseline={hasTaskBaseline ? { showing: viewBaseline, source: comparisonSource, onSourceChange: changeComparison, onShow: () => { closeMenus(); void showBaseline() } } : undefined} />
+          </div>}
+          {!historical && scopeButtons}
+          {!SESSION_ID && <button className="button" onClick={() => { closeMenus(); inputRef.current?.click() }}><Upload size={14} />{t('导入评审')}</button>}
+          <button className="button" onClick={() => void exportReview()}><ArrowDownToLine size={14} />{t('导出评审')}</button>
           {!SESSION_ID && HAS_BUNDLED_PIPELINE_REVIEW && <button className="button" disabled={loadingTaskPipeline} aria-busy={loadingTaskPipeline} onClick={() => { closeMenus(); void openTaskPipeline() }}>{loadingTaskPipeline ? t('正在打开任务流水线…') : t('打开任务流水线评审')}</button>}
           {!SESSION_ID && review.id !== sampleReview.id && <button className="button" onClick={() => { closeMenus(); void importFile(new File([JSON.stringify(sampleReview)], 'sample.json')) }}>{t('打开订阅演示')}</button>}
-          <button className="button" {...shortcutProps('taskManager', t('评审任务'))} onClick={openTasks}>{t('评审任务')}</button>
+          <button className="button" {...shortcutProps('taskManager', t('评审任务'))} onClick={openTasks}><FolderKanban size={14} />{t('评审任务')}</button>
           {SESSION_ID && <button className="button" onClick={() => { closeMenus(); void backupFullSession() }}>{t('备份完整会话')}</button>}
           {!SESSION_ID && !!history.length && <button className="button" onClick={() => { closeMenus(); archiveHistory() }}>{t('导出并归档全部历史')}</button>}
           {SESSION_ID && <a className="button" href="/">{t('返回本机评审')}</a>}
         </div></details>
+
         {approved ? <span className="badge approval-state" role="status">{t('本轮已通过')}</span> : !historical && <button className="button primary" {...shortcutProps('reviewRound', t(finishLabel))} disabled={sessionBlocked || sessionAction || (!hasFeedback && !unresolved.length && !canApprove)} onClick={reviewRound}>{pending.length ? t('{label}（{count}）', { label: t(finishLabel), count: pending.length }) : t(finishLabel)}</button>}
       </div>
     </header>
+
     {taskManager}
+
+    <CommandPalette
+      open={commandOpen}
+      onClose={() => setCommandOpen(false)}
+      review={displayReview}
+      currentSceneId={scene.id}
+      onSelectScene={id => switchScene(id)}
+      onSelectTarget={target => {
+        void showTargets([target]).then(() => {
+          if (target.kind === 'node') openInspection([target], undefined, 'comments', true)
+        })
+      }}
+      onOpenCode={target => {
+        void showTargets([target]).then(() => openInspection([target], undefined, 'code', true))
+      }}
+      onOpenComment={id => openThread(id)}
+      onLocateEntry={() => graph.current?.focusEntry()}
+      onFitGraph={() => graph.current?.fitGraph()}
+      onStartReview={startReview}
+      onToggleMode={toggleEffectiveColorMode}
+      onToggleFocus={toggleFocus}
+      onOpenSettings={() => changeSettingsOpen(true)}
+      onOpenTasks={openTasks}
+      hasComments={review.comments.length > 0}
+    />
+
     <div className="workspace-notifications">
       {session.error && <div className="notice error" role="alert"><p>{translateError(session.error, locale)}</p><button className="button" onClick={session.retry}>{t('重新连接')}</button>{session.pendingRecovery && <><button className="button" onClick={() => download(session.pendingRecovery!, 'logic-margin-unsent.json')}>{t('导出未同步意见')}</button><button className="button" disabled={session.busy} onClick={() => void backupAndRecoverSession()}>{t('备份未同步意见并恢复服务端版本')}</button></>}</div>}
       {focusMode && displaySaveState.includes('失败') && <div className="notice error" role="alert"><p>{translateError(displaySaveState, locale)}</p><button className="button" onClick={() => void exportReview()}>{t('导出评审')}</button></div>}
-      {notice && <div className="notice error" role="alert"><p>{renderMessage(notice)}</p><button className="icon-button button" aria-label={t('关闭提示')} onClick={() => setNotice('')}><X size={16} /></button></div>}
-      {status && <div className="notice status-notice" role="status"><p>{t(status)}</p><button className="icon-button button" aria-label={t('关闭状态提示')} onClick={() => setStatus('')}><X size={16} /></button></div>}
+      {notice && <div className="notice error" role="alert"><p>{renderMessage(notice)}</p><button className="icon-button button" aria-label={t('关闭提示')} onClick={() => setNotice('')}><X size={15} /></button></div>}
+      {status && <div className="notice status-notice" role="status"><p>{t(status)}</p><button className="icon-button button" aria-label={t('关闭状态提示')} onClick={() => setStatus('')}><X size={15} /></button></div>}
       {Object.entries(recovery).map(([key, raw]) => raw !== null && <div className="notice error" key={key}><p>{t(key === 'review' ? '自动保存已暂停，避免覆盖损坏的记录。' : key === 'drafts' ? '草稿原始数据已保留，自动保存暂停。' : '评审历史原始数据已保留，自动保存暂停。')}</p><button className="button" onClick={() => { download(raw, `logic-margin-${key}-recovery.txt`, 'text/plain'); setRecovery(current => ({ ...current, [key]: null })); setNotice('') }}>{t(key === 'review' ? '备份原记录并启用保存' : key === 'drafts' ? '备份草稿原记录并启用保存' : '备份历史原记录并启用保存')}</button></div>)}
       {draftSaveError && <div className="notice error" role="alert"><p>{t(draftSaveError)}</p><button className="button" onClick={() => download(JSON.stringify(drafts, null, 2), 'logic-margin-drafts.json')}>{t('导出草稿')}</button></div>}
       {historySaveError && <div className="notice error" role="alert"><p>{t(historySaveError)}</p><button className="button" onClick={() => download(JSON.stringify(history, null, 2), 'logic-margin-record-history.json')}>{t('导出评审记录')}</button></div>}
     </div>
+
     <div className={`workspace ${panelOpen ? 'panel-open' : 'panel-closed'} ${navOpen ? 'nav-open' : 'nav-collapsed'}${panelOpen && sidebarWidths.right > sidebarWidths.rightLayout ? ' inspector-overlay' : ''}`}
       style={{ '--sidebar-size': `${sidebarWidths.left}px`, '--inspector-size': `${sidebarWidths.right}px`, '--inspector-layout-size': `${sidebarWidths.rightLayout}px` } as React.CSSProperties}>
       {navOpen && !compactToolbar && !focusMode && <SidebarResize side="left" width={sidebarWidths.left} max={sidebarWidths.leftMax} onChange={width => sidebarWidths.change('left', width)} />}
       {panelOpen && !compactToolbar && !focusMode && <SidebarResize side="right" width={sidebarWidths.right} max={sidebarWidths.rightMax} onChange={width => sidebarWidths.change('right', width)} />}
       <button className="nav-shade" aria-label={t('关闭场景导航')} onClick={() => setNavOpen(false)} />
-      <aside id="scene-navigation" className="sidebar" aria-label={t('评审场景')}><button className="button sidebar-close" aria-label={t('收起场景列表')} onClick={() => setNavOpen(false)}><X size={16} />{t('收起场景')}</button><div className="navigation-heading"><span>{t('流程场景')}</span><span>{displayReview.scenes.length}</span></div>
-        <nav>{displayReview.scenes.map((item, index) => {
-          const offset = index - displayReview.scenes.findIndex(item => item.id === scene.id)
-          return <button key={item.id} className={`scene-button ${scene.id === item.id ? 'active' : ''}`} {...(offset === -1 ? shortcutProps('previousScene', item.title) : offset === 1 ? shortcutProps('nextScene', item.title) : {})} onClick={() => switchScene(item.id)} aria-current={scene.id === item.id ? 'page' : undefined}><span className="scene-number">{String(index + 1).padStart(2, '0')}</span><span><strong>{item.title}</strong><small>{t('{count} 个步骤', { count: displayReview.nodes.filter(node => node.sceneId === item.id).length })}</small></span><ChevronRight size={14} /></button>
+
+      {/* Left Scene Rail ("审阅微轨") */}
+      <aside id="scene-navigation" className="sidebar" aria-label={t('评审场景')}>
+        <button className="button sidebar-close" aria-label={t('收起场景列表')} onClick={() => setNavOpen(false)}><X size={15} />{t('收起场景')}</button>
+        <div className="navigation-heading"><span>{t('流程场景')}</span><span>{displayReview.scenes.length}</span></div>
+        <nav className="scene-nav-list">{displayReview.scenes.map((item, index) => {
+          const offset = index - displayReview.scenes.findIndex(entry => entry.id === scene.id)
+          const st = sceneStats.get(item.id) ?? { steps: 0, open: 0, needsReview: 0, totalComments: 0, changed: 0 }
+          const active = scene.id === item.id
+          return <div key={item.id} className={`scene-row-wrap${active ? ' is-active' : ''}`}>
+            <button className={`scene-button ${active ? 'active' : ''}`}
+              {...(offset === -1 ? shortcutProps('previousScene', item.title) : offset === 1 ? shortcutProps('nextScene', item.title) : {})}
+              onClick={() => switchScene(item.id)} aria-current={active ? 'page' : undefined}>
+              <span className="scene-number">{String(index + 1).padStart(2, '0')}</span>
+              <span className="scene-text">
+                <strong>{item.title}</strong>
+                <small>
+                  {t('{count} 步', { count: st.steps })}
+                  {st.changed > 0 && <span className="scene-delta"> · ~{st.changed}</span>}
+                </small>
+              </span>
+              <span className="scene-status-tail">
+                {st.needsReview > 0
+                  ? <span className="scene-pill is-warn" title={t('{count} 待复核', { count: st.needsReview })}>{st.needsReview}</span>
+                  : st.open > 0
+                    ? <span className="scene-pill is-margin" title={t('{count} 待处理', { count: st.open })}>{st.open}</span>
+                    : st.totalComments > 0
+                      ? <span className="scene-pill is-ok" title={t('已清空')}><Check size={10} /></span>
+                      : null}
+              </span>
+            </button>
+            {!historical && <button type="button" className="scene-quick-note" aria-label={t('批注场景：{title}', { title: item.title })} title={t('批注此场景')} onClick={() => openComposer([{ kind: 'scene', id: item.id }])}><Plus size={12} aria-hidden="true" /></button>}
+          </div>
         })}</nav>
-      </aside>
-      <main className="review-main">
-        <div className="graph-toolbar">
-          <div className="scene-context"><h2 className="scene-title" title={`${scene.title} · ${scene.description}`}>{scene.title}</h2><label className="mobile-scene-select"><select aria-label={t('场景')} value={scene.id} onChange={event => switchScene(event.target.value)}>{displayReview.scenes.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label></div>
-          <button className={`button panel-toggle ${panelOpen ? 'active' : ''}`} data-keep-composer {...shortcutProps('toggleInspector', t('评审面板'))} aria-label={review.comments.length ? t('评审面板 {count}', { count: review.comments.length }) : t('评审面板')} aria-expanded={panelOpen} aria-controls="node-inspector" onClick={toggleInspector}><MessageSquare size={14} /><span className="panel-label">{t('评审面板')}</span>{review.comments.length > 0 && <span className="panel-count">{review.comments.length}</span>}</button>
-          {!historical && reviewEntryCount > 0 && <button className="button review-start" data-keep-composer
-            {...shortcutProps('startReview', t('定位首条意见并打开讨论'))} aria-label={t(unresolved.length ? reviewBlocked ? '查看 {count} 条意见' : '开始复核 {count} 条意见' : '查看 {count} 条讨论', { count: reviewEntryCount })}
-            disabled={navigationBusy} onClick={startReview}><ListChecks size={15} /><span className="review-start-label">{t(reviewEntryLabel)}</span>
-            <span className="review-start-short">{t(unresolved.length ? reviewBlocked ? '查看' : '复核' : '讨论')}</span><span className="panel-count">{reviewEntryCount}</span></button>}
-          <details className={`canvas-tools${compactCanvasTools ? ' workspace-menu is-compact' : ''}`} open={!compactCanvasTools}>
-            <summary className="button" aria-label={t('画布工具')}><SlidersHorizontal size={15} />{t('工具')}{mode === 'select' && <span className="badge">{t('框选中')}</span>}<ChevronDown className="menu-chevron" size={12} aria-hidden="true" /></summary>
-            <div className="canvas-tool-content" onClick={event => { if (compactCanvasTools && (event.target as Element).closest('button')) closeMenus() }}>
-              <RevisionControls session={session.session ?? undefined} viewRound={activeRound} onViewRound={round => void switchRound(round)} onOpenChanges={() => openPanel('changes')}
-                baseline={hasTaskBaseline ? { showing: viewBaseline, source: comparisonSource, onSourceChange: changeComparison, onShow: () => void showBaseline() } : undefined} />
-              <div className="tool-group canvas-mode-switch" role="group" aria-label={t('画布操作模式')}><button className={`button ${mode === 'pan' ? 'active' : ''}`} {...shortcutProps('panMode', t('浏览'))} aria-label={t('浏览')} aria-pressed={mode === 'pan'} onClick={() => setMode('pan')}><Hand size={14} /><span className="tool-label">{t('浏览')}</span></button><button className={`button ${mode === 'select' ? 'active' : ''}`} {...shortcutProps('selectMode', t('框选'))} aria-label={t('框选')} aria-pressed={mode === 'select'} onClick={() => setMode('select')}><Scan size={14} /><span className="tool-label">{t('框选')}</span></button></div>
-              <div className="tool-group toolbar-actions">
-                {!historical && (compactCanvasTools
-                  ? <div className="scope-actions-inline" role="group" aria-label={t('批注范围')}><span className="project-label">{t('范围批注')}</span>{scopeButtons}</div>
-                  : <details className="workspace-menu scope-actions"><summary className="button" {...shortcutProps('addComment', t('添加批注'))}>{t('添加批注')}<ChevronDown className="menu-chevron" size={12} aria-hidden="true" /></summary><div className="menu-content">{scopeButtons}</div></details>)}
-                {!!selection.length && <><button className="button icon-button locate-selection" data-keep-composer {...shortcutProps('locateSelection', t('定位当前选择'))} aria-label={t('定位当前选择')} onClick={() => graph.current?.focusTargets(selection)}><Focus size={16} /></button><button className="button mobile-clear-selection" onClick={() => setSelection([])}><X size={14} />{t('清除选择')}</button></>}
-                <button className="button focus-toggle" data-keep-composer {...shortcutProps('focusCanvas', focusMode ? t('退出专注') : t('专注画布'))} aria-label={focusMode ? t('退出专注') : t('专注画布')} aria-pressed={focusMode} onClick={toggleFocus}><Maximize2 size={15} /><span className="focus-label">{focusMode ? t('退出专注') : t('专注画布')}</span></button>
-              </div>
-            </div>
-          </details>
+        <div className="sidebar-footer">
+          <button type="button" className="button subtle sidebar-tasks-btn" {...shortcutProps('taskManager', t('全部任务'))} onClick={openTasks}>
+            <FolderKanban size={14} aria-hidden="true" />
+            <span>{t('全部任务')}</span>
+          </button>
         </div>
+      </aside>
+
+      <main className="review-main">
+        {focusMode && <div className="focus-exit-pill" data-keep-composer>
+          <span>{scene.title}</span>
+          <button type="button" className="button subtle focus-toggle" {...shortcutProps('focusCanvas', t('退出专注'))} aria-label={t('退出专注')} aria-pressed="true" onClick={toggleFocus}><Minimize2 size={14} /><span>{t('退出专注')}</span></button>
+        </div>}
+
         {submitting && <section className="feedback-summary" aria-label={t(hasFeedback ? '提交本轮意见' : finishLabel)}>
           <h3>{t(hasFeedback ? SESSION_ID ? '提交本轮意见' : '生成本轮意见包' : finishLabel)}</h3>
           {hasFeedback && <p>{t('{count} 条新意见 · {drafts} 份本版本草稿。', { count: pending.length, drafts: currentDrafts.length })}</p>}
@@ -1149,19 +1426,61 @@ export default function App() {
             <button className="button" onClick={() => setSubmitting(false)}>{t('取消')}</button>
           </div>
         </section>}
-        {publicationPending && <div className="revision-banner publication-pending" role="status"><strong>{t('修改中，新版尚未发布')}</strong><p>{t('当前仍是 {round} 的流程图。代理交流回复不代表修改已完成；新版发布后才能确认处理结果。', { round: roundLabel(session.session!.round) })}</p></div>}
-        {(viewBaseline || historical) && <div className="revision-banner historical-banner"><span>{viewBaseline ? baselinePlanning ? t('在基线 B 上提出改造意见，提交后交给代理实现。') : t('正在查看固定基线 B，可针对原流程批注。') : t('正在查看 {round} 的历史流程 · 只读。', { round: roundLabel(activeRound) })}</span>{!baselinePlanning && <button className="button subtle" onClick={() => void switchRound(session.session?.round ?? 1)}>{session.session ? t('返回当前 {round}', { round: roundLabel(session.session.round) }) : t('返回修改后')}</button>}</div>}
-        <GraphCanvas ref={graph} key={canvasKey} review={displayReview} sceneId={scene.id} selection={selection} setSelection={graphSelection} changes={graphChanges} mode={mode} precomputeSessionId={session.session?.id}
+
+        {publicationPending && <div className="revision-banner publication-pending" role="status">
+          <span className="pulse-dot" aria-hidden="true" />
+          <div>
+            <strong>{t('修改中，新版尚未发布')}</strong>
+            <p>{t('当前仍是 {round} 的流程图。代理交流回复不代表修改已完成；新版发布后才能确认处理结果。', { round: roundLabel(session.session!.round) })}</p>
+          </div>
+        </div>}
+
+        {(viewBaseline || historical) && <div className="revision-banner historical-banner">
+          <span>{viewBaseline ? baselinePlanning ? t('在基线 B 上提出改造意见，提交后交给代理实现。') : t('正在查看固定基线 B，可针对原流程批注。') : t('正在查看 {round} 的历史流程 · 只读。', { round: roundLabel(activeRound) })}</span>
+          {!baselinePlanning && <button className="button subtle" onClick={() => void switchRound(session.session?.round ?? 1)}>{session.session ? t('返回当前 {round}', { round: roundLabel(session.session.round) }) : t('返回修改后')}</button>}
+        </div>}
+
+        <GraphCanvas
+          ref={graph}
+          key={canvasKey}
+          review={displayReview}
+          sceneId={scene.id}
+          selection={selection}
+          setSelection={graphSelection}
+          changes={graphChanges}
+          mode={mode}
+          onModeChange={setMode}
+          showMinimap={showMinimap}
+          onToggleMinimap={() => changeShowMinimap(!showMinimap)}
+          showNodeCode={showNodeCode}
+          focusMode={focusMode}
+          onToggleFocus={toggleFocus}
+          precomputeSessionId={session.session?.id}
           readingScopeKey={JSON.stringify([SESSION_ID ?? review.id, scene.id])}
           comparisonReview={viewBaseline || (roundHistorical && !comparingBaseline && activeRound === previousRound) ? review : !roundHistorical ? baselineReview : undefined}
-          flowPulse={flowPulse} onSelectIntent={replayFlow} onHoverIntent={discussionTargets || composer ? undefined : replayFlow}
-          nodeAppearance={nodeAppearance} onNodeAppearanceChange={changeNodeAppearance}
-          readOnly={historical} viewportKey={canvasKey} changeSide={viewBaseline || historical ? 'before' : 'after'} commentOrder={commentOrder}
-          onOpenComposer={openComposer} onOpenInspection={openInspection} onOpenThread={openCanvasThread} onViewportChange={reposition} />
-        <div className="canvas-caption"><span className="selection-count">{selection.length ? t('已选 {count} 项', { count: selection.length }) : t('选择步骤或连线')}</span><span className="canvas-help">{baselinePlanning ? t('基线评审 · 提出改造要求') : viewBaseline ? t('基线 B · 原版流程') : baseline && sessionChanges ? t('{before} → {after} · 新增 {added}，修改 {changed}，移除 {removed}', { before: baseline.label, after: session.session ? roundLabel(session.session.round) : t('当前'), added: changes.added.length, changed: changes.changed.length, removed: changes.removed.length }) : t('滚轮平移，Ctrl/⌘＋滚轮缩放。更多操作见图例')}</span><span>{t('{count} 条待处理意见', { count: unresolved.length })}</span></div>
+          flowPulse={flowPulse}
+          onSelectIntent={replayFlow}
+          onHoverIntent={discussionTargets || composer ? undefined : replayFlow}
+          readOnly={historical}
+          viewportKey={canvasKey}
+          changeSide={viewBaseline || historical ? 'before' : 'after'}
+          commentOrder={commentOrder}
+          onOpenComposer={openComposer}
+          onOpenInspection={(targets, at, targetTab) => openInspection(targets, at, targetTab)}
+          onNodeActivate={handleNodeActivate}
+          onOpenThread={openCanvasThread}
+          onViewportChange={reposition}
+        />
       </main>
+
       <aside id="node-inspector" className={`inspector ${panelOpen ? 'is-open' : ''}${windowDocked ? ' node-window-docked' : ''}`} aria-label={t('步骤详情与批注')}>
-        <div className="inspector-tabs" role="group" aria-label={t('评审面板内容')} data-keep-composer><button className={tab === 'comments' ? 'active' : ''} {...shortcutProps('showDiscussion', t('讨论'))} aria-pressed={tab === 'comments'} onClick={() => openPanel('comments')}>{t('讨论 {count}', { count: review.comments.length })}</button><button className={tab === 'detail' ? 'active' : ''} {...shortcutProps('showDetails', t('详情'))} aria-pressed={tab === 'detail'} onClick={() => openPanel('detail')}>{t('详情')}</button>{(drafts.length > 0 || tab === 'drafts') && <button className={tab === 'drafts' ? 'active' : ''} aria-pressed={tab === 'drafts'} onClick={() => openPanel('drafts')}>{t('草稿 {count}', { count: drafts.length })}</button>}<button className={tab === 'changes' ? 'active' : ''} aria-pressed={tab === 'changes'} onClick={() => openPanel('changes')}>{t('变化')}</button><button className="button icon-button" aria-label={t('收起侧栏')} onClick={() => { if (!canNavigateReview()) return; setPanelOpen(false); if (docked) closeComposer() }}><X size={16} /></button></div>
+        <div className="inspector-tabs" role="group" aria-label={t('评审面板内容')} data-keep-composer>
+          <button className={tab === 'comments' ? 'active' : ''} {...shortcutProps('showDiscussion', t('讨论'))} aria-pressed={tab === 'comments'} onClick={() => openPanel('comments')}>{t('讨论 {count}', { count: review.comments.length })}</button>
+          <button className={tab === 'detail' ? 'active' : ''} {...shortcutProps('showDetails', t('详情'))} aria-pressed={tab === 'detail'} onClick={() => openPanel('detail')}>{t('详情')}</button>
+          {(drafts.length > 0 || tab === 'drafts') && <button className={tab === 'drafts' ? 'active' : ''} aria-pressed={tab === 'drafts'} onClick={() => openPanel('drafts')}>{t('草稿 {count}', { count: drafts.length })}</button>}
+          <button className={tab === 'changes' ? 'active' : ''} aria-pressed={tab === 'changes'} onClick={() => openPanel('changes')}>{t('变化')}</button>
+          <button className="button subtle icon-button" aria-label={t('收起侧栏')} onClick={() => { if (!canNavigateReview()) return; setPanelOpen(false); if (docked) closeComposer() }}><X size={15} /></button>
+        </div>
         <div className="inspector-body" hidden={windowDocked}>
           {tab === 'changes' && !baseline && <div className="empty-state">
             {hasTaskBaseline || previousRound >= 1 ? <><p role={comparisonError ? 'alert' : 'status'}>{comparisonError ? translateError(comparisonError, locale) : t('正在读取修改前流程…')}</p><button className="button" onClick={() => void loadComparison()}>{t('重新读取')}</button></>
@@ -1184,7 +1503,7 @@ export default function App() {
             {!selection.length ? <div className="empty-state"><MousePointer2 size={24} /><h3>{t('选择一个步骤')}</h3><p>{t('点击图中步骤或连线，查看规则说明。')}</p></div> : <div className="inspector-heading"><span className="project-label">{selectedNode ? t(kindLabels[selectedNode.kind]) : selectedEdge ? t('连线与条件') : t('已选 {count} 项', { count: selection.length })}</span><h3 className="panel-title">{selectedNode?.title ?? selectedEdge?.label ?? t('这一段流程')}</h3></div>}
             {selectedNode && <>
               {selectedNode.detail && selectedNode.detail !== selectedNode.summary && <section className="detail-section"><h3>{t('规则说明')}</h3><p>{selectedNode.detail}</p></section>}
-              {(selectedNode.input || selectedNode.output) && <details className="detail-section data-details"><summary>{t('输入与输出')}</summary><div className="state-change"><div><span>{t('输入')}</span><strong>{selectedNode.input || t('未提供')}</strong></div><ArrowRight size={16} /><div><span>{t('输出')}</span><strong>{selectedNode.output || t('未提供')}</strong></div></div></details>}
+              {(selectedNode.input || selectedNode.output) && <details className="detail-section data-details"><summary>{t('输入与输出')}</summary><div className="state-change"><div><span>{t('输入')}</span><strong>{selectedNode.input || t('未提供')}</strong></div><ArrowRight size={15} /><div><span>{t('输出')}</span><strong>{selectedNode.output || t('未提供')}</strong></div></div></details>}
             </>}
             {selectedEdge && <section className="detail-section"><h3>{t('流转条件')}</h3><p>{selectedEdge.detail}</p><p>{displayTargetLabel(displayReview, { kind: 'node', id: selectedEdge.source })} → {displayTargetLabel(displayReview, { kind: 'node', id: selectedEdge.target })}</p></section>}
             {selection.length > 1 && <div className="selection-list">{selection.map(target => <div className="selection-item" key={keyOf(target)}><span>{displayTargetLabel(displayReview, target)}</span><button className="button icon-button" aria-label={t('移除选择：{label}', { label: displayTargetLabel(displayReview, target) })} onClick={() => setSelection(current => current.filter(item => keyOf(item) !== keyOf(target)))}><X size={13} /></button></div>)}</div>}
@@ -1193,7 +1512,12 @@ export default function App() {
           {tab === 'comments' && <>
             {!!review.comments.length && <div className="review-navigation"><p>{pending.length > 0 ? t('{count} 条尚未确认 · {pending} 条可提交', { count: unresolved.length, pending: pending.length }) : t('{count} 条尚未确认', { count: unresolved.length })}</p>{!continuous && !reviewBlocked && unresolved.length > 0 && <button className="button" onClick={startReview}>{t('开始逐条复核')}</button>}{continuous && <button className="button subtle" onClick={() => setContinuous(false)}>{t('退出连续复核')}</button>}</div>}
             {!!review.comments.length && <div className="comment-filter" aria-label={t('筛选批注')}>{(['all', 'open', 'needs-review', 'resolved'] as const).map(item => <button key={item} className={activeFilter === item ? 'active' : ''} aria-pressed={activeFilter === item} onClick={() => { if (canNavigateReview()) setFilter(item) }}>{t(item === 'all' ? '全部' : statusLabels[item])} <span className="filter-count">{commentCounts[item]}</span></button>)}</div>}
-            {!visibleComments.length && <div className="empty-state"><MessageSquare size={24} /><h3>{review.comments.length ? t('此状态下暂无批注') : t('让意见落在具体流程上')}</h3><p>{t('在图中选择步骤、连线或一段流程，也可以批注遗漏的场景。')}</p></div>}
+            {!visibleComments.length && <div className="empty-state">
+              <MessageSquare size={24} />
+              <h3>{review.comments.length ? t('此状态下暂无批注') : t('让意见落在具体流程上')}</h3>
+              <p>{t('在图中选择步骤、连线或一段流程，也可以批注遗漏的场景。')}</p>
+              {!historical && !review.comments.length && <div className="empty-state-actions">{scopeButtons}</div>}
+            </div>}
             <CommentThreads {...threadProps} comments={visibleComments} openThread={openThread} />
             {SESSION_ID ? !!session.session?.history.length && <details className="record-list"><summary>{t('会话评审记录 · {count}', { count: session.session.history.length })}</summary>{session.session.history.slice().reverse().map(record => <div className="draft-entry" key={record.id}><strong>{record.kind === 'logic-margin-feedback' ? t('已提交的意见包') : t('整轮通过记录')}</strong><small>{roundLabel(record.round)} · {record.revision} · {new Date(record.createdAt).toLocaleString(locale)}</small><button className="button" onClick={() => void downloadRecord(record.id)}>{t('下载固定记录')}</button></div>)}</details> : !!history.filter(record => record.review.id === review.id).length && <details className="record-list"><summary>{t('本地评审记录 · {count}', { count: history.filter(record => record.review.id === review.id).length })}</summary>{history.filter(record => record.review.id === review.id).slice().reverse().map(record => <div className="draft-entry" key={record.id}><strong>{record.kind === 'logic-margin-feedback' ? t('意见包 · 待交给代理') : t('整轮通过记录')}</strong><small>{record.review.revision} · {new Date(record.createdAt).toLocaleString(locale)}</small><button className="button" onClick={() => download(JSON.stringify(record, null, 2), `${filename(record.review.id)}-${record.id}.json`)}>{t('下载固定记录')}</button></div>)}</details>}
           </>}
@@ -1206,7 +1530,14 @@ export default function App() {
             </article>
           })}{drafts.length > 1 && <button className="button" onClick={() => download(JSON.stringify(drafts, null, 2), 'logic-margin-drafts.json')}>{t('导出全部草稿')}</button>}</section>}
         </div>
-        <CommentComposer draft={composer ? { ...composer, labels: composer.targets.map(target => displayTargetLabel(composer.basis === 'baseline' && taskBaseline ? taskBaseline : review, target)) } : null} docked={docked} position={position} onInteract={stopFlow}
+
+        <CommentComposer
+          draft={composer ? { ...composer, labels: composer.targets.map(target => displayTargetLabel(composer.basis === 'baseline' && taskBaseline ? taskBaseline : review, target)) } : null}
+          docked={docked}
+          position={position}
+          onInteract={stopFlow}
+          onBackToAll={() => openPanel('comments')}
+          allCommentsCount={review.comments.length}
           navigation={windowTargets && threadId && reviewQueue.includes(threadId) ? {
             index: reviewQueue.indexOf(threadId), total: reviewQueue.length, busy: navigationBusy,
             onPrevious: () => navigateReviewItem(-1), onNext: () => navigateReviewItem(1),
@@ -1216,20 +1547,24 @@ export default function App() {
             title: windowTargets.length > 1 ? t('所选 {count} 项 · {labels}', { count: windowTargets.length, labels: windowTargets.map(target => displayTargetLabel(displayReview, target)).join(locale === 'en' ? ' · ' : '、') }) : windowTargets.map(target => displayTargetLabel(displayReview, target)).join('') || t('选择一个步骤'),
             context: `${viewBaseline ? `${t('基线 B')} · ` : session.session ? `${roundLabel(activeRound)} · ` : ''}${displayReview.revision}${historical ? t(' · 只读') : ''}`,
             tab: windowTab, onTabChange: setWindowTab,
-            detail: <TargetDetails review={displayReview} targets={windowTargets} />,
-            code: <>{viewBaseline && <p className="muted">{t('当前查看基线 B，以下为原版代码依据。')}</p>}{codeError ? <p role="alert">{translateError(codeError, locale)}</p> : <NodeCodeDiff split={codeSplit} onSplitChange={changeCodeSplit} precomputeContext={codePrecompute} before={codeBefore} after={displayReview} targets={windowTargets} beforeLabel={comparingBaseline ? t('基线 B') : roundLabel(activeRound - 1)} afterLabel={viewBaseline ? t('基线 B') : session.session ? roundLabel(activeRound) : t('当前评审')} />}</>,
+            commentCount: discussionComments.length,
+            codeBadge: windowEvidenceCount,
+            detail: <TargetDetails review={displayReview} targets={windowTargets} omitSingleTitle />,
+            code: <>{viewBaseline && <p className="muted">{t('当前查看基线 B，以下为原版代码依据。')}</p>}{codeError ? <p role="alert">{translateError(codeError, locale)}</p> : <NodeCodeDiff split={codeSplit} onSplitChange={changeCodeSplit} precomputeContext={codePrecompute} before={codeBefore} after={displayReview} targets={windowTargets} beforeLabel={comparingBaseline ? t('基线 B') : roundLabel(activeRound - 1)} afterLabel={viewBaseline ? t('基线 B') : session.session ? roundLabel(activeRound) : t('当前评审')} onCiteCode={!historical && !sessionBlocked ? citeCodeInComment : undefined} />}</>,
           } : undefined}
           discussion={discussionTargets ? {
             key: discussionTargets.map(keyOf).join('|'),
             title: discussionTargets.map(target => displayTargetLabel(displayReview, target)).join(locale === 'en' ? ' · ' : '、') || t('选择一个步骤'),
             context: `${viewBaseline ? `${t('基线 B')} · ` : session.session ? `${roundLabel(activeRound)} · ` : ''}${displayReview.revision}${historical ? t(' · 只读') : ''}`,
-            content: <>{historical && <p className="muted">{t('历史流程只读，讨论显示当前处理状态。')}</p>}{!discussionComments.length && <p className="muted">{t(discussionTargets.length ? '这个步骤还没有批注。' : '选择步骤后，可在这里继续查看讨论、详情和代码。')}</p>}<CommentThreads {...threadProps} idPrefix="discussion-thread" comments={discussionComments} openComposer={openDiscussionComposer} continuous={continuous} />{!!discussionTargets.length && !composer && !historical && <button className="button node-window-new-comment" {...shortcutProps('addComment', t('添加新批注'))} disabled={sessionBlocked} onClick={() => openDiscussionComposer(discussionTargets)}>{t('添加新批注')}</button>}</>,
+            content: <>{historical && <p className="muted">{t('历史流程只读，讨论显示当前处理状态。')}</p>}{!discussionComments.length && <p className="muted">{t(discussionTargets.length ? '这个步骤还没有批注。' : '选择步骤后，可在这里继续查看讨论、详情和代码。')}</p>}<CommentThreads {...threadProps} idPrefix="discussion-thread" comments={discussionComments} openComposer={openDiscussionComposer} continuous={continuous} />{!!discussionTargets.length && !composer && !historical && <button className="button node-window-new-comment" {...shortcutProps('addComment', t('添加新批注'))} disabled={sessionBlocked} onClick={() => openDiscussionComposer(discussionTargets)}><Plus size={14} />{t('添加新批注')}</button>}</>,
             replyLabel: composer?.replyTo ? t('回复意见 #{number}', { number: review.comments.findIndex(comment => comment.id === composer.replyTo) + 1 }) : undefined,
             onCollapse: () => closeComposer(false),
           } : undefined}
-          onChange={body => { if (composer) { const next = { ...composer, body, updatedAt: new Date().toISOString() }; setComposer(next); remember(next) } }} onSave={saveComposer}
+          onChange={body => { if (composer) { const next = { ...composer, body, updatedAt: new Date().toISOString() }; setComposer(next); remember(next) } }}
+          onSave={saveComposer}
           onClose={() => { if (!canNavigateReview()) return; if (docked) setPanelOpen(false); if (discussionTargets) closeDiscussion(); else closeComposer() }}
-          onToggle={() => { setDocked(current => !current); setPanelOpen(!docked); if (!docked) setFocusMode(false) }} />
+          onToggle={() => { setDocked(current => !current); setPanelOpen(!docked); if (!docked) setFocusMode(false) }}
+        />
       </aside>
     </div>
   </div>

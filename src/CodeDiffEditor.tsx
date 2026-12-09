@@ -160,9 +160,9 @@ function originalNumbers(before: Evidence) {
   })
 }
 
-export default function CodeDiffEditor({ before, after, beforeLabel, afterLabel, split, precomputeContext, precomputedDiff, inlineStructure }: {
+export default function CodeDiffEditor({ before, after, beforeLabel, afterLabel, split, precomputeContext, precomputedDiff, inlineStructure, onCiteLine }: {
   before: Evidence; after: Evidence; beforeLabel: string; afterLabel: string; split: boolean; precomputeContext?: DiffContext
-  precomputedDiff?: ComputedDiff; inlineStructure?: InlineStructure
+  precomputedDiff?: ComputedDiff; inlineStructure?: InlineStructure; onCiteLine?: (line: number) => void
 }) {
   const { t, locale } = useI18n()
   const { bindings } = useShortcutSettings()
@@ -442,7 +442,14 @@ export default function CodeDiffEditor({ before, after, beforeLabel, afterLabel,
     {!activeStructure && <p className="code-diff-note code-structure-reason" role="status">{t(structureExplanation)}</p>}
     {ready && !summary.precise && <p className="code-diff-note">{t('差异较大，部分区域仅标出整段变化。')}</p>}
     <div className="code-editor-labels">{split ? <><span>{t('{label} · 原行', { label: beforeLabel })}</span><span>{t('{label} · 新行', { label: afterLabel })}</span></> : <span>{t('原行 / 新行 · 删除 / 新增')}</span>}</div>
-    <div className="code-editor-host"><div ref={container} className="code-editor-content" /><div ref={overviewHost} className="code-overview-host" /></div>
+    <div className={`code-editor-host${onCiteLine ? ' has-line-cite' : ''}`} onClick={event => {
+      if (!onCiteLine) return
+      const gutterEl = (event.target as Element).closest<HTMLElement>('.cm-lineNumbers .cm-gutterElement')
+      if (!gutterEl) return
+      const parsed = Number.parseInt(gutterEl.textContent?.trim() ?? '', 10)
+      if (Number.isFinite(parsed) && parsed > 0) onCiteLine(parsed)
+    }}><div ref={container} className="code-editor-content" /><div ref={overviewHost} className="code-overview-host" /></div>
+    {onCiteLine && <p className="code-diff-note code-cite-hint">{t('点击行号可引用代码位置到当前节点旁批')}</p>}
     {!!structureResult?.moves.length && <div className="code-moves" aria-label={t('移动代码')}>
       {structureResult.moves.map(move => {
         const old = moveEvidence(before, move.before, move.comparison.before.digest)

@@ -590,7 +590,34 @@ func (s *Store) List(options Object) (Object, error) {
 					return
 				}
 			}
-			r := Object{"id": state["id"], "title": obj(state["review"], "")["title"], "version": state["version"], "round": state["round"], "phase": state["phase"], "createdAt": state["createdAt"], "updatedAt": state["updatedAt"]}
+			doc := obj(state["review"], "")
+			comments := objects(doc["comments"])
+			unresolvedCount, needsReviewCount := 0, 0
+			for _, c := range comments {
+				status := str(c["status"])
+				if status != "resolved" {
+					unresolvedCount++
+				}
+				if status == "needs-review" {
+					needsReviewCount++
+				}
+			}
+			pendingCount := len(pendingFeedback(doc, objects(state["history"])))
+			r := Object{
+				"id":                   state["id"],
+				"title":                doc["title"],
+				"version":              state["version"],
+				"round":                state["round"],
+				"phase":                state["phase"],
+				"createdAt":            state["createdAt"],
+				"updatedAt":            state["updatedAt"],
+				"commentCount":         float64(len(comments)),
+				"unresolvedCount":      float64(unresolvedCount),
+				"needsReviewCount":     float64(needsReviewCount),
+				"pendingFeedbackCount": float64(pendingCount),
+				"sceneCount":           float64(len(objects(doc["scenes"]))),
+				"nodeCount":            float64(len(objects(doc["nodes"]))),
+			}
 			for k, v := range parseOptions(state) {
 				r[k] = v
 			}

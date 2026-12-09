@@ -38,11 +38,19 @@ export function parseSession(value: unknown): ReviewSession {
 export function reviewMutations(before: ReviewDocument, after: ReviewDocument): ReviewMutation[] {
   if (before.id !== after.id || before.revision !== after.revision || before.snapshot.fingerprint !== after.snapshot.fingerprint) throw new Error('请通过代理发布新版流程，不能将批注保存为另一份快照')
   const mutations: ReviewMutation[] = []
+  const afterById = new Map(after.comments.map(comment => [comment.id, comment]))
+  for (const priorComment of before.comments) {
+    if (!afterById.has(priorComment.id)) mutations.push({ kind: 'delete-comment', commentId: priorComment.id })
+  }
   for (const comment of after.comments) {
     const previous = before.comments.find(item => item.id === comment.id)
     if (!previous) { mutations.push({ kind: 'add-comment', comment }); continue }
     if (previous.basis !== comment.basis) throw new Error('已有批注的流程图依据不能修改')
     if (previous.body !== comment.body) mutations.push({ kind: 'edit-comment', commentId: comment.id, from: previous.body, body: comment.body })
+    const afterReplies = new Set((comment.replies ?? []).map(reply => reply.id))
+    for (const priorReply of previous.replies ?? []) {
+      if (!afterReplies.has(priorReply.id)) mutations.push({ kind: 'delete-reply', commentId: comment.id, replyId: priorReply.id })
+    }
     for (const reply of comment.replies ?? []) {
       const prior = previous.replies?.find(item => item.id === reply.id)
       if (!prior) mutations.push({ kind: 'add-reply', commentId: comment.id, reply })
@@ -119,6 +127,13 @@ export function parsePendingSession(raw: string): PendingSession {
           const reply = comment.replies?.find(item => item.id === mutation.replyId)
           if (!reply) throw new Error('待同步讨论修改格式错误')
           parseReview({ ...review, comments: [{ ...comment, replies: [{ ...reply, body: mutation.body }] }] }, { allowBaselineReferences: true })
+        }
+      } else if (mutation.kind === 'delete-comment' || mutation.kind === 'delete-reply') {
+        if (typeof mutation.commentId !== 'string' || !mutation.commentId.trim() || !Number.isSafeInteger(batch.expectedVersion)) {
+          throw new Error('待同步讨论撤回格式错误')
+        }
+        if (mutation.kind === 'delete-reply' && (typeof mutation.replyId !== 'string' || !mutation.replyId.trim())) {
+          throw new Error('待同步讨论撤回格式错误')
         }
       } else throw new Error('待同步操作类型错误')
     }
@@ -243,9 +258,16 @@ export function parseSessionSummary(value: unknown): SessionSummary {
     !Number.isSafeInteger(item.round) || Number(item.round) < 1 || !validDate(item.createdAt) || !validDate(item.updatedAt) ||
     !['awaiting-review', 'feedback-ready', 'agent-working', 'approved'].includes(String(item.phase)) ||
     (item.archivedAt !== undefined && !validDate(item.archivedAt))) throw new Error('评审任务列表格式错误')
+  const optionalCount = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
   return { id: item.id, title: item.title, version: Number(item.version), round: Number(item.round), phase: item.phase as SessionSummary['phase'],
     createdAt: item.createdAt, updatedAt: item.updatedAt, ...parseSessionOptions(item),
-    ...(item.archivedAt === undefined ? {} : { archivedAt: item.archivedAt as string }) }
+    ...(item.archivedAt === undefined ? {} : { archivedAt: item.archivedAt as string }),
+    ...(optionalCount(item.commentCount) === undefined ? {} : { commentCount: optionalCount(item.commentCount) }),
+    ...(optionalCount(item.unresolvedCount) === undefined ? {} : { unresolvedCount: optionalCount(item.unresolvedCount) }),
+    ...(optionalCount(item.needsReviewCount) === undefined ? {} : { needsReviewCount: optionalCount(item.needsReviewCount) }),
+    ...(optionalCount(item.pendingFeedbackCount) === undefined ? {} : { pendingFeedbackCount: optionalCount(item.pendingFeedbackCount) }),
+    ...(optionalCount(item.sceneCount) === undefined ? {} : { sceneCount: optionalCount(item.sceneCount) }),
+    ...(optionalCount(item.nodeCount) === undefined ? {} : { nodeCount: optionalCount(item.nodeCount) }) }
 }
 
 export async function listSessions(context?: string, onWarning?: (message: string) => void): Promise<SessionSummary[]> {

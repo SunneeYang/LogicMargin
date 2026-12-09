@@ -145,12 +145,10 @@ for (const mode of modes) test(`${mode.name}: saved-source POST, ranges and read
   const count = calls.length
   stage = 'annotation'
   const changed = addComment(session.review, [{ kind: 'node', id: 'sparse' }], '验收：新增批注不使代码或几何缓存失效。')
-  const poll = page.waitForResponse(response => new URL(response.url()).pathname === path && response.url().includes('afterVersion=') && response.ok())
   const saved = await request.post(`${path}/mutations`, { data: { round: session.round, revision: session.review.revision,
     fingerprint: session.review.snapshot.fingerprint, mutations: [{ kind: 'add-comment', comment: changed.comments.at(-1) }] } })
   expect(saved.ok(), await saved.text()).toBe(true)
-  await poll
-  await expect(page.locator('.canvas-caption')).toContainText('1 条待处理意见')
+  await expect(page.locator('.panel-toggle')).toContainText('1')
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   expect(calls).toHaveLength(count)
   stage = 'language'
@@ -270,14 +268,11 @@ test('graph consumes backend coordinates, rekeys measured dimensions and keeps B
   const resized = replies.filter(item => item.input.sizes.some(size => size.width === 410)).at(-1)!
   expect(resized.value.key).not.toBe(original.value.key)
   await ready('后端布局 R3')
-  await openMenu(page, '.canvas-tools')
   await page.getByRole('button', { name: '基线 B', exact: true }).click()
   await expect.poll(() => replies.some(item => item.input.nodes[0].title === '后端布局 B')).toBe(true)
   await ready('后端布局 B')
-  await openMenu(page, '.canvas-tools')
   await page.getByRole('button', { name: '当前 R3', exact: true }).click()
   await ready('后端布局 R3')
-  await openMenu(page, '.canvas-tools')
   await page.getByLabel('比较依据', { exact: true }).selectOption('previous')
   await page.getByRole('button', { name: '修改前 R2', exact: true }).click()
   await expect.poll(() => replies.some(item => item.input.nodes[0].title === '后端布局 R2')).toBe(true)

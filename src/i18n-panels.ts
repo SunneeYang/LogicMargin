@@ -236,4 +236,8 @@ export const panelMessages: Record<string, string> = {
   '源码依据': 'Source references',
   '查看图中位置与完整详情。': 'View the location in the graph and its full details.',
   '评审范围更新': 'Review scope updated',
+  '逐条复核 · 第 {current} / {total} 条': 'Review queue · {current} / {total}',
+  '引用到批注': 'Cite in comment',
+  '引用第 {line} 行到批注': 'Cite line {line} in comment',
+  '点击行号可引用代码位置到当前节点旁批': 'Click a line number to cite it in a margin note',
 }

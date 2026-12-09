@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useI18n } from './i18n.ts'
 
 const STORAGE_KEY = 'logic-margin:sidebar-widths'
-const defaults = { left: 192, right: 420 }
+const defaults = { left: 212, right: 420 }
 type Widths = typeof defaults
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max))
 
@@ -34,6 +34,10 @@ export function useSidebarWidths(leftOpen: boolean, rightOpen: boolean) {
   return {
     left, right, rightLayout, leftMax, rightMax, canvasWidth: viewportWidth - (leftOpen ? left : 0) - (rightOpen ? rightLayout : 0),
     change: (side: keyof Widths, width: number) => setPreferred(current => ({ ...current, [side]: width })),
+    hydrate: (leftSaved?: number, rightSaved?: number) => setPreferred(current => ({
+      left: typeof leftSaved === 'number' && Number.isFinite(leftSaved) ? clamp(leftSaved, 180, 360) : current.left,
+      right: typeof rightSaved === 'number' && Number.isFinite(rightSaved) ? Math.max(rightSaved, 320) : current.right,
+    })),
   }
 }
 

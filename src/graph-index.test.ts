@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { indexGraph, indexGraphComments } from './graph-index.ts'
+import { indexGraph, indexGraphComments, sceneEntryNodeIds } from './graph-index.ts'
 import { sampleReview } from './sample.ts'
 import type { ReviewComment, Target } from './types.ts'
 
@@ -68,4 +68,29 @@ test('duplicate anchors do not multiply markers and removed anchors never attach
   assert.equal(after.multiObjectByScene.get('b'), undefined)
   assert.deepEqual(after.multiObjectByScene.get('empty'), [mixed])
   assert.deepEqual(indexGraphComments([duplicate, mixed], original.targetScenes).multiObjectByScene.get('a'), [mixed])
+})
+
+test('sceneEntryNodeIds identifies zero-in-degree roots, ignores return/self edges, and handles cycles', () => {
+  const mk = (id: string, y: number) => ({ ...sampleReview.nodes[0], id, sceneId: 's', position: { x: 0, y } })
+  const a = mk('a', 0), b = mk('b', 180), c = mk('c', 360)
+  const e = (id: string, source: string, target: string) => ({ id, sceneId: 's', source, target, label: '', detail: '' })
+
+  // Standard DAG + return edge back to root
+  assert.deepEqual([...sceneEntryNodeIds([a, b, c], [e('ab', 'a', 'b'), e('bc', 'b', 'c'), e('ca', 'c', 'a')], new Set(['ca']))], ['a'])
+  // Multi-entry flow
+  assert.deepEqual([...sceneEntryNodeIds([a, b, c], [e('ac', 'a', 'c'), e('bc', 'b', 'c')])], ['a', 'b'])
+  // Self-loop on entry does not hide entry
+  assert.deepEqual([...sceneEntryNodeIds([a, b], [e('aa', 'a', 'a'), e('ab', 'a', 'b')])], ['a'])
+  // Pure cycle falls back to top-most node(s)
+  assert.deepEqual([...sceneEntryNodeIds([b, a, c], [e('ab', 'a', 'b'), e('bc', 'b', 'c'), e('ca', 'c', 'a')])], ['a'])
+})
+
+test('indexGraphComments tracks dominant comment status per target (needs-review > open > resolved)', () => {
+  const graph = indexGraph(nodes, edges, scenes)
+  const resolved: ReviewComment = { ...comment('c1', [{ kind: 'node', id: 'shared' }]), status: 'resolved' }
+  const open: ReviewComment = { ...comment('c2', [{ kind: 'node', id: 'shared' }]), status: 'open' }
+  const review: ReviewComment = { ...comment('c3', [{ kind: 'node', id: 'shared' }]), status: 'needs-review' }
+  assert.equal(indexGraphComments([resolved], graph.targetScenes).statusByTarget.get('node:shared'), 'resolved')
+  assert.equal(indexGraphComments([resolved, open], graph.targetScenes).statusByTarget.get('node:shared'), 'open')
+  assert.equal(indexGraphComments([open, review, resolved], graph.targetScenes).statusByTarget.get('node:shared'), 'needs-review')
 })

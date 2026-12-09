@@ -259,6 +259,32 @@ export function editDiscussion(review: ReviewDocument, commentId: string, body: 
     : { ...item, body: content }) }
 }
 
+export function deleteDiscussion(review: ReviewDocument, commentId: string, replyId?: string): ReviewDocument {
+  const comment = review.comments.find(item => item.id === commentId)
+  if (!comment) throw new Error('找不到此批注')
+  if (replyId) {
+    const reply = comment.replies?.find(item => item.id === replyId)
+    if (!reply) throw new Error('找不到此回复')
+    if (reply.author !== 'reviewer') throw new Error('不能撤回代理回复')
+    if (reply.revision !== review.revision) throw new Error('只能撤回本轮尚未提交的讨论内容')
+    return {
+      ...review,
+      comments: review.comments.map(item => {
+        if (item.id !== commentId) return item
+        const nextReplies = (item.replies ?? []).filter(entry => entry.id !== replyId)
+        if (!nextReplies.length) {
+          const { replies: _removed, ...rest } = item
+          return rest
+        }
+        return { ...item, replies: nextReplies }
+      }),
+    }
+  }
+  if (comment.revision !== review.revision) throw new Error('只能撤回本轮尚未提交的讨论内容')
+  if (comment.replies?.some(reply => reply.author === 'agent')) throw new Error('代理已回应的批注不能撤回')
+  return { ...review, comments: review.comments.filter(item => item.id !== commentId) }
+}
+
 function elements(review: ReviewDocument, includeEvidenceLines = true) {
   return [
     ...review.nodes.map(node => ({ target: { kind: 'node', id: node.id } as Target, content: nodeContent(node, includeEvidenceLines) })),

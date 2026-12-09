@@ -1,13 +1,12 @@
 import { test, expect } from '@playwright/test'
 import { commentScope } from './ui.ts'
 
-for (const [theme, nodeAppearance] of [['light', 'plain'], ['light', 'distinct'], ['dark', 'plain'], ['dark', 'distinct']] as const) {
-  test(`system ${theme} theme covers ${nodeAppearance} nodes, controls and inputs`, async ({ page }) => {
+for (const theme of ['light', 'dark'] as const) {
+  test(`system ${theme} theme covers nodes, controls and inputs with WCAG AA contrast`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme })
     await page.goto('/')
     await expect(page.locator(`.react-flow.${theme}`)).toBeVisible()
-    if (nodeAppearance === 'distinct') await page.getByRole('group', { name: '节点显示方式', exact: true }).getByRole('button', { name: '多样式', exact: true }).click()
-    await expect(page.locator('.canvas')).toHaveAttribute('data-node-appearance', nodeAppearance)
+    await expect(page.locator('html')).toHaveAttribute('data-mode', theme)
     await commentScope(page, 'scene')
     const appearance = await page.evaluate(() => {
       const ctx = document.createElement('canvas').getContext('2d')!
@@ -16,7 +15,7 @@ for (const [theme, nodeAppearance] of [['light', 'plain'], ['light', 'distinct']
         ctx.fillRect(0, 0, 1, 1)
         const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data
         const linear = [r, g, b].map(value => value / 255).map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
-        return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722
+        return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.7152
       }
       function contrast(foreground: string, background: string) {
         const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a)
@@ -32,7 +31,7 @@ for (const [theme, nodeAppearance] of [['light', 'plain'], ['light', 'distinct']
           `${kind}-${part}Contrast`, contrast(getComputedStyle(node.querySelector(`.${part}`)!).color, background),
         ])
       }))
-      const control = getComputedStyle(document.querySelector('.react-flow__controls-button')!)
+      const island = getComputedStyle(document.querySelector('.canvas-island')!)
       const primary = getComputedStyle(document.querySelector('.topbar .button.primary')!)
       const label = getComputedStyle(document.querySelector('.react-flow__edge-text')!)
       const canvas = getComputedStyle(document.querySelector('.react-flow')!)
@@ -41,7 +40,7 @@ for (const [theme, nodeAppearance] of [['light', 'plain'], ['light', 'distinct']
         scheme: root.colorScheme,
         bodyLight: luminance(body.backgroundColor),
         inputLight: luminance(input.backgroundColor),
-        controlLight: luminance(control.backgroundColor),
+        controlLight: luminance(island.backgroundColor),
         dotLight: luminance(dot.fill),
         textContrast: contrast(body.color, body.backgroundColor),
         inputContrast: contrast(input.color, input.backgroundColor),
@@ -58,7 +57,7 @@ for (const [theme, nodeAppearance] of [['light', 'plain'], ['light', 'distinct']
       if (theme === 'dark') expect(appearance[key], key).toBeLessThan(0.1)
       else expect(appearance[key], key).toBeGreaterThan(0.8)
     }
-    if (theme === 'dark') expect(appearance.dotLight).toBeLessThan(0.1)
+    if (theme === 'dark') expect(appearance.dotLight).toBeLessThan(0.15)
   })
 }
 

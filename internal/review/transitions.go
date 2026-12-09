@@ -257,6 +257,76 @@ func (s *Store) Mutate(id string, value any, view string) (Object, error) {
 					})
 					review = checkedReview(r)
 					changed = true
+				case "delete-comment", "delete-reply":
+					replyDelete := m["kind"] == "delete-reply"
+					for key := range m {
+						if key != "kind" && key != "commentId" && !(replyDelete && key == "replyId") {
+							fail("撤回讨论参数无效")
+						}
+					}
+					integer(batch["expectedVersion"], "版本")
+					commentID := requestID(m["commentId"])
+					comment := find(review["comments"], "id", commentID)
+					if comment == nil {
+						fail("找不到此批注", 404)
+					}
+					editableComments, editableReplies := discussionEditPermissions(state, review)
+					if replyDelete {
+						replyID := requestID(m["replyId"])
+						reply := findOrNil(comment["replies"], "id", replyID)
+						if reply == nil {
+							fail("找不到此回复", 404)
+						}
+						if reply["author"] == "agent" {
+							fail("不能撤回代理回复", 409)
+						}
+						if !editableReplies[stringify([]any{commentID, replyID})] {
+							fail("只能撤回本轮尚未提交的讨论", 409)
+						}
+						if !equal(batch["expectedVersion"], state["version"]) {
+							fail("讨论已有更新，请读取最新内容后重试", 409)
+						}
+						r := copyObject(review)
+						r["comments"] = listMap(review["comments"], func(c Object) Object {
+							if c["id"] != commentID {
+								return c
+							}
+							p := copyObject(c)
+							remaining := []any{}
+							for _, item := range optionalObjects(c["replies"]) {
+								if item["id"] != replyID {
+									remaining = append(remaining, item)
+								}
+							}
+							if len(remaining) == 0 {
+								delete(p, "replies")
+							} else {
+								p["replies"] = remaining
+							}
+							return p
+						})
+						review = checkedReview(r)
+						changed = true
+					} else {
+						if !editableComments[commentID] {
+							fail("只能撤回本轮尚未提交的讨论", 409)
+						}
+						for _, item := range optionalObjects(comment["replies"]) {
+							if item["author"] == "agent" {
+								fail("代理已回应的批注不能撤回", 409)
+							}
+							if !editableReplies[stringify([]any{commentID, item["id"]})] {
+								fail("只能撤回本轮尚未提交的讨论", 409)
+							}
+						}
+						if !equal(batch["expectedVersion"], state["version"]) {
+							fail("讨论已有更新，请读取最新内容后重试", 409)
+						}
+						r := copyObject(review)
+						r["comments"] = filter(review["comments"], func(c Object) bool { return c["id"] != commentID })
+						review = checkedReview(r)
+						changed = true
+					}
 				case "set-status":
 					status := choice(m["status"], "批注状态", "open", "needs-review", "resolved")
 					from := choice(m["from"], "批注状态", "open", "needs-review", "resolved")
