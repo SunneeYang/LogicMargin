@@ -244,10 +244,12 @@ const GraphCanvas = memo(forwardRef<GraphCanvasHandle, GraphCanvasProps>(functio
   const entryIds = useMemo(() => {
     const returnIds = new Set<string>()
     for (const [id, route] of layout.edges) if (route.kind === 'return') returnIds.add(id)
-    return sceneEntryNodeIds(displayedNodes, displayedEdges, returnIds)
-  }, [displayedNodes, displayedEdges, layout.edges])
+    return sceneEntryNodeIds(sceneNodes, sceneEdges, returnIds)
+  }, [sceneNodes, sceneEdges, layout.edges])
   const entryIdsRef = useRef(entryIds)
   entryIdsRef.current = entryIds
+  const sceneNodesRef = useRef(sceneNodes)
+  sceneNodesRef.current = sceneNodes
 
   const multiObjectComments = commentIndex.multiObjectByScene.get(sceneId) ?? EMPTY_COMMENTS
   const commentNumbers = useMemo(() => commentOrder
@@ -294,17 +296,48 @@ const GraphCanvas = memo(forwardRef<GraphCanvasHandle, GraphCanvasProps>(functio
     const canvas = canvasRef.current
     if (!flow || !canvas) return Promise.resolve(false)
     const items = flow.getNodes()
-    const entries = items.filter(node => entryIdsRef.current.has(node.id))
-    const pool = entries.length ? entries : items.slice(0, 1)
+    const visibleEntries = items.filter(node => entryIdsRef.current.has(node.id))
+    if (readingNodeIdsRef.current && !visibleEntries.length) {
+      const sceneEntries = sceneNodesRef.current.filter(node => entryIdsRef.current.has(node.id))
+      const fallback = sceneEntries.length ? sceneEntries : sceneNodesRef.current.slice(0, 1)
+      if (!fallback.length) return Promise.resolve(false)
+      const sorted = fallback.slice().sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)
+      const primaryId = sorted[0].id
+      completeViewport.current = null
+      pendingViewport.current = null
+      pendingFocus.current = sorted.map(node => node.id)
+      pendingElementFocus.current = `.react-flow__node[data-id="${CSS.escape(primaryId)}"]`
+      layoutReady.current = false
+      canvas.removeAttribute('data-viewport-ready')
+      if (readingScopeKey) savedReadingScopes.delete(readingScopeKey)
+      setReadingNodeIds(null)
+      setSelection([{ kind: 'node', id: primaryId }])
+      onSelectIntent?.()
+      return Promise.resolve(true)
+    }
+    const pool = (visibleEntries.length ? visibleEntries : items.slice(0, 1))
+      .slice().sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)
     if (!pool.length) return Promise.resolve(false)
+    const primary = pool[0]
+    const focusPrimary = () => {
+      canvasRef.current?.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(primary.id)}"]`)?.focus({ preventScroll: true })
+    }
+    focusPrimary()
+    setSelection([{ kind: 'node', id: primary.id }])
+    onSelectIntent?.()
     const bounds = flow.getNodesBounds(pool)
     const targetZoom = Math.max(0.75, Math.min(1, (canvas.clientWidth - 64) / Math.max(bounds.width, 1)))
     return flow.setViewport({
       x: (canvas.clientWidth - bounds.width * targetZoom) / 2 - bounds.x * targetZoom,
       y: 48 - bounds.y * targetZoom,
       zoom: targetZoom,
-    }, { duration: 0 }).then(result => { setZoom(targetZoom); saveViewport(); return result })
-  }, [saveViewport])
+    }, { duration: 0 }).then(result => {
+      setZoom(targetZoom)
+      saveViewport()
+      requestAnimationFrame(focusPrimary)
+      return result
+    })
+  }, [saveViewport, setSelection, onSelectIntent, readingScopeKey])
 
   const fitCompleteGraph = useCallback(() => {
     const flow = flowRef.current, canvas = canvasRef.current

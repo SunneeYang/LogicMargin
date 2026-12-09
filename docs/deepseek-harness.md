@@ -24,13 +24,13 @@ Web profile 可用 `dsh --profile YOUR_PROFILE --host 127.0.0.1 --port 0 --no-op
 
 ## GitHub tgz 安装（备用）
 
-从最新 Release 的固定入口下载 [`dsh-plugin-logicmargin.tgz`](https://github.com/SunneeYang/LogicMargin/releases/latest/download/dsh-plugin-logicmargin.tgz) 和 [SHA-256 文件](https://github.com/SunneeYang/LogicMargin/releases/latest/download/dsh-plugin-logicmargin.tgz.sha256)，核验后安装到同一个目标 profile：
+打开 [最新 Release 页面](https://github.com/SunneeYang/LogicMargin/releases/latest)，下载带版本号的 `dsh-plugin-logicmargin-VERSION.tgz` 和同名 `dsh-plugin-logicmargin-VERSION.tgz.sha256`，核验 SHA-256 后安装到同一个目标 profile（将 `VERSION` 换成实际版本号，例如 `0.9.20`）：
 
 ```sh
-dsh plugin --profile YOUR_PROFILE add /absolute/path/dsh-plugin-logicmargin.tgz
+dsh plugin --profile YOUR_PROFILE add /absolute/path/dsh-plugin-logicmargin-VERSION.tgz
 ```
 
-需要固定复现本次版本时，从 [v0.9.20 Release](https://github.com/SunneeYang/LogicMargin/releases/tag/v0.9.20) 选择版本化的 `dsh-plugin-logicmargin-0.9.20.tgz` 与同名 `.sha256`。固定下载入口只在下载时选择最新发行，不会替已安装 profile 自动更新。
+需要固定复现本次版本时，直接从 [v0.9.20 Release](https://github.com/SunneeYang/LogicMargin/releases/tag/v0.9.20) 下载 `dsh-plugin-logicmargin-0.9.20.tgz` 与 `dsh-plugin-logicmargin-0.9.20.tgz.sha256`。最新 Release 页面只在下载时展示最新版本，不会替已安装 profile 自动更新。
 
 安装后执行相同的重载、技能发现和只读 MCP 检查。直接安装 `plugins/deepseek-harness` 源码目录缺少打包时生成的资源，应使用 npm 包或完整 tgz。
 

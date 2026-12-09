@@ -150,10 +150,13 @@
 .react-flow__edge.is-related .react-flow__edge-path,
 .react-flow__edge.selected .react-flow__edge-path { stroke-width: 2.25; }
 .react-flow__edge:hover .react-flow__edge-path { stroke: var(--color-accent); }
-.react-flow__edge-text { font-size: 11px; font-weight: 500; }
-.react-flow__edge.is-related .react-flow__edge-text { fill: var(--color-edge-selected); font-weight: 600; }
-.react-flow__edge-textbg { stroke: var(--color-rule); stroke-width: 1; }
-.react-flow__edge.is-related .react-flow__edge-textbg { fill: var(--color-surface); stroke: var(--color-edge-selected); }
+.react-flow__edge-text { font-size: 11.5px; font-weight: 500; dominant-baseline: central; letter-spacing: 0.01em; }
+.react-flow__edge.is-related .react-flow__edge-text,
+.react-flow__edge.selected .react-flow__edge-text { fill: var(--color-edge-selected); font-weight: 600; }
+.react-flow__edge-textbg { fill: var(--color-surface); stroke: var(--color-rule-strong); stroke-width: 1; }
+.react-flow__edge:hover .react-flow__edge-textbg { stroke: var(--color-accent); }
+.react-flow__edge.is-related .react-flow__edge-textbg,
+.react-flow__edge.selected .react-flow__edge-textbg { fill: var(--color-accent-paper); stroke: var(--color-edge-selected); stroke-width: 1.25; }
 .edge-change-label { font-weight: 600; }
 
 .edge-flow-light { stroke: var(--color-flow-glint); stroke-width: 2.8; stroke-linecap: round; stroke-dasharray: 12 100; stroke-dashoffset: 12; pointer-events: none; animation: edge-flow 1.6s linear 2 forwards; }

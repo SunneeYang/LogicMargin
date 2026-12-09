@@ -8,18 +8,39 @@ test('every scene highlights its starting node with 起点 and supports one-clic
   await expect(page.locator('.canvas')).toHaveAttribute('data-viewport-ready', 'true')
 
   const firstEntry = page.locator('.react-flow__node[data-id="upgrade-start"]')
+  const midNode = page.locator('.react-flow__node[data-id="upgrade-level"]')
   await expect(firstEntry.locator('.review-node')).toHaveClass(/is-entry/)
   await expect(firstEntry.locator('.node-entry-badge')).toHaveText('起点')
   await expect(page.locator('.react-flow__node .node-entry-badge')).toHaveCount(1)
 
-  // Pan far away, then use shortcut '0' to return directly to the entry node.
+  // Select a downstream node and pan away, then click the bottom control bar 起点 button.
+  await midNode.locator('.node-title').click()
+  await expect(midNode).toHaveClass(/selected/)
+  await expect(page.locator('[data-composer][data-state="open"] .discussion-target')).toHaveText('目标套餐可以升级吗？')
   const canvas = (await page.locator('.canvas').boundingBox())!
   await page.mouse.move(canvas.x + 120, canvas.y + 180)
   await page.mouse.down()
   await page.mouse.move(canvas.x + 120, canvas.y - 360, { steps: 6 })
   await page.mouse.up()
-  await page.keyboard.press('0')
+
+  await page.locator('.canvas-island').getByRole('button', { name: '回到流程起点', exact: true }).click()
   await expect(firstEntry).toBeInViewport({ ratio: 0.5 })
+  await expect(firstEntry).toHaveClass(/selected/)
+  await expect(midNode).not.toHaveClass(/selected/)
+  await expect(firstEntry).toBeFocused()
+  await expect(page.locator('[data-composer][data-state="open"] .discussion-target')).toHaveText('发起套餐升级')
+
+  // Focus related flow around a deeper node where the entry node is hidden, then use shortcut '0' to return to entry.
+  const deepNode = page.locator('.react-flow__node[data-id="upgrade-complete"]')
+  await deepNode.locator('.node-title').click()
+  await page.locator('.canvas-selection-actions').getByRole('button', { name: '聚焦关联流程', exact: true }).click()
+  await expect(page.locator('.canvas')).toHaveAttribute('data-viewport-ready', 'true')
+  await expect(firstEntry).toHaveCount(0)
+  await page.keyboard.press('0')
+  await expect(page.locator('.canvas')).toHaveAttribute('data-viewport-ready', 'true')
+  await expect(firstEntry).toBeInViewport({ ratio: 0.5 })
+  await expect(firstEntry).toHaveClass(/selected/)
+  await expect(firstEntry).toBeFocused()
 
   // Switching to scene 2 highlights scene 2's own starting node.
   await page.locator('.scene-button').nth(1).click()

@@ -28,7 +28,7 @@ export default memo(function GraphEdge({ id, data, label, markerEnd, style, inte
     <path className="edge-crossing-gap" d={path} fill="none" strokeWidth={8} />
     <BaseEdge id={id} path={path} markerEnd={markerEnd} style={style} interactionWidth={interactionWidth}
       label={<>{lines.map((line, index) => <tspan key={index} x="0" dy={index ? 16 : -(rows - 1) * 8}>{line}</tspan>)}{statusLines.map((line, index) => <tspan key={`status-${index}`} x="0" dy="16" className="edge-change-label">{line}</tspan>)}</>} labelX={data.route.label.x} labelY={data.route.label.y}
-      labelBgPadding={[8, 4]} labelBgBorderRadius={999} />
+      labelBgPadding={[8, 5]} labelBgBorderRadius={6} />
     {data.relation && !!data.pulse && <path key={data.pulse} className="edge-flow-light" d={path} fill="none" pathLength={100}
       aria-hidden="true" />}
   </>

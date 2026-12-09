@@ -196,7 +196,7 @@ npm run release:agent -- v0.9.20
 npm run test:release
 ```
 
-发行目标是 GitHub tag `v0.9.20`，附件为五平台各一份 `logic-margin-agent-0.9.20-TARGET.zip`、一个 `dsh-plugin-logicmargin-0.9.20.tgz`、各自的 `.sha256` 和统一 `SHA256SUMS`，同时提供固定别名 `dsh-plugin-logicmargin.tgz` 与同名 `.sha256`。Git marketplace 的启动器按插件版本定位这些官方附件，校验后执行本平台程序；不将 Node 通用 ZIP 或开发 oracle 当成默认发布。DSH 可安装 registry 的 `dsh-plugin-logicmargin@latest`；需要固定 `@0.9.20` 时先确认 npm 已有该版本，也可使用 GitHub tgz。发行流水线不自动发布 npm，社区目录与 Discover 收录仍分别核对，见 [DSH 分发说明](deepseek-harness.md#市场与账号)。
+发行目标是 GitHub tag `v0.9.20`，附件为五平台各一份 `logic-margin-agent-0.9.20-TARGET.zip`、一个 `dsh-plugin-logicmargin-0.9.20.tgz`、各自的 `.sha256` 和统一 `SHA256SUMS`。Git marketplace 的启动器按插件版本定位这些官方附件，校验后执行本平台程序；不将 Node 通用 ZIP 或开发 oracle 当成默认发布。DSH 可安装 registry 的 `dsh-plugin-logicmargin@latest`；需要固定 `@0.9.20` 时先确认 npm 已有该版本，也可使用 GitHub tgz。发行流水线不自动发布 npm，社区目录与 Discover 收录仍分别核对，见 [DSH 分发说明](deepseek-harness.md#市场与账号)。
 
 推送 tag 与创建 GitHub Release 分别按用户授权执行。跨平台构建、原生运行、CI 完成和附件实际可下载是不同结果；以实际检查和 Release 附件为准，本地打包不代表已发布。维护时同时检查仓库启动器与 ZIP 内的技能说明，确保两条入口描述一致。
 
