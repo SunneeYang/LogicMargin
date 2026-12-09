@@ -37,8 +37,16 @@ export function resolveEffectiveMode(mode: ColorMode): 'light' | 'dark' {
 
 export function applyColorMode(mode: ColorMode) {
   if (typeof document === 'undefined') return
-  document.documentElement.dataset.theme = 'paper'
-  document.documentElement.dataset.mode = resolveEffectiveMode(mode)
+  const root = document.documentElement
+  const next = resolveEffectiveMode(mode)
+  const changed = root.dataset.mode !== undefined && root.dataset.mode !== next
+  if (changed) root.classList.add('is-switching-mode')
+  root.dataset.theme = 'paper'
+  root.dataset.mode = next
+  if (changed) {
+    void root.offsetHeight
+    root.classList.remove('is-switching-mode')
+  }
 }
 
 const modeListeners = new Set<() => void>()

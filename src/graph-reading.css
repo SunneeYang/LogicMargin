@@ -142,7 +142,7 @@
 /* Edges & Pill Labels */
 .edge-crossing-gap { stroke: var(--color-paper); pointer-events: none; stroke-linejoin: round; stroke-linecap: round; }
 .react-flow__edge { transition: opacity 160ms var(--ease-out); }
-.react-flow__edge .react-flow__edge-path { stroke-linejoin: round; stroke-linecap: round; transition: stroke var(--dur-fast) var(--ease-out), stroke-width var(--dur-fast) var(--ease-out); }
+.react-flow__edge .react-flow__edge-path { stroke-linejoin: round; stroke-linecap: round; transition: stroke-width var(--dur-fast) var(--ease-out); }
 .react-flow__edge.route-return .react-flow__edge-path { stroke-dasharray: 6 5; stroke-width: 1.15; }
 .react-flow__edge.route-exception .react-flow__edge-path { stroke-width: 1.15; }
 .react-flow__edge.is-unrelated { opacity: 1; }
