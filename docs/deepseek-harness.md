@@ -2,7 +2,7 @@
 
 LogicMargin 的 DSH 插件启动或复用原生 Go 服务，通过 HTTP MCP 接入 DSH 官方 MCP Client，并注册 `logic-margin` 技能。流程图、源码核验、固定 B/R、意见领取与多轮复核沿用同一后端。
 
-宿主接口兼容基线沿用 **DSH `0.2.2-rc.1`**，本次 LogicMargin 包版本为 **`0.9.20`**。下方保留的历史发行验收记录不代替 0.9.20 的独立验收。当前 master 文档中的 `mcpManager` 不存在于该发布包；本适配使用双方共有的异步插件接口，不能据此承诺其他 DSH 版本兼容。
+宿主接口兼容基线沿用 **DSH `0.2.2-rc.1`**，本次 LogicMargin 包版本为 **`0.9.21`**。下方保留的历史发行验收记录不代替 0.9.21 的独立验收。当前 master 文档中的 `mcpManager` 不存在于该发布包；本适配使用双方共有的异步插件接口，不能据此承诺其他 DSH 版本兼容。
 
 ## 从 npm 安装（推荐）
 
@@ -14,7 +14,7 @@ LogicMargin 的 DSH 插件启动或复用原生 Go 服务，通过 HTTP MCP 接�
 dsh plugin --profile YOUR_PROFILE add dsh-plugin-logicmargin@latest --save-exact --registry=https://registry.npmjs.org
 ```
 
-命令从官方 npm registry 解析当时的 `latest`，并将解析结果保存为固定版本，不会在后台自动升级。需要锁定本次版本时，确认 registry 已有该版本后把 `@latest` 换成 `@0.9.20`。GitHub Release 与 npm 发布分别核实；安装公开包无需 npm 发布账号或 DeepSeek 模型账号登录，也无需克隆或构建 LogicMargin。
+命令从官方 npm registry 解析当时的 `latest`，并将解析结果保存为固定版本，不会在后台自动升级。需要锁定本次版本时，确认 registry 已有该版本后把 `@latest` 换成 `@0.9.21`。GitHub Release 与 npm 发布分别核实；安装公开包无需 npm 发布账号或 DeepSeek 模型账号登录，也无需克隆或构建 LogicMargin。
 
 重载该插件/profile，核对技能 `logic-margin`，再实际调用只读 `mcp__logic_margin__list_reviews` 确认 MCP 链路可用。之后在待评审工程中使用技能读取真实来源、整理评审并给出页面链接。安装成功、技能被发现、MCP 可调用需要分别确认。
 
@@ -24,13 +24,13 @@ Web profile 可用 `dsh --profile YOUR_PROFILE --host 127.0.0.1 --port 0 --no-op
 
 ## GitHub tgz 安装（备用）
 
-打开 [最新 Release 页面](https://github.com/SunneeYang/LogicMargin/releases/latest)，下载带版本号的 `dsh-plugin-logicmargin-VERSION.tgz` 和同名 `dsh-plugin-logicmargin-VERSION.tgz.sha256`，核验 SHA-256 后安装到同一个目标 profile（将 `VERSION` 换成实际版本号，例如 `0.9.20`）：
+打开 [最新 Release 页面](https://github.com/SunneeYang/LogicMargin/releases/latest)，下载带版本号的 `dsh-plugin-logicmargin-VERSION.tgz` 和同名 `dsh-plugin-logicmargin-VERSION.tgz.sha256`，核验 SHA-256 后安装到同一个目标 profile（将 `VERSION` 换成实际版本号，例如 `0.9.21`）：
 
 ```sh
 dsh plugin --profile YOUR_PROFILE add /absolute/path/dsh-plugin-logicmargin-VERSION.tgz
 ```
 
-需要固定复现本次版本时，直接从 [v0.9.20 Release](https://github.com/SunneeYang/LogicMargin/releases/tag/v0.9.20) 下载 `dsh-plugin-logicmargin-0.9.20.tgz` 与 `dsh-plugin-logicmargin-0.9.20.tgz.sha256`。最新 Release 页面只在下载时展示最新版本，不会替已安装 profile 自动更新。
+需要固定复现本次版本时，直接从 [v0.9.21 Release](https://github.com/SunneeYang/LogicMargin/releases/tag/v0.9.21) 下载 `dsh-plugin-logicmargin-0.9.21.tgz` 与 `dsh-plugin-logicmargin-0.9.21.tgz.sha256`。最新 Release 页面只在下载时展示最新版本，不会替已安装 profile 自动更新。
 
 安装后执行相同的重载、技能发现和只读 MCP 检查。直接安装 `plugins/deepseek-harness` 源码目录缺少打包时生成的资源，应使用 npm 包或完整 tgz。
 
@@ -58,7 +58,7 @@ dsh plugin --profile YOUR_PROFILE add /absolute/path/dsh-plugin-logicmargin-VERS
 npm run package:dsh
 ```
 
-生成 `artifacts/dsh-plugin-logicmargin-0.9.20.tgz` 和同名 `.sha256`，包含入口、bundle patch、中英元数据、技能、MIT 许可和固定版本下载启动器，不含另一份 DSH、Go 编译器或原生程序。正式发行流水线将它与五个平台原生 ZIP 一起构建、核对版本和许可，生成 `SHA256SUMS` 后上传 GitHub Release；npm 发布和市场投稿仍分别执行。
+生成 `artifacts/dsh-plugin-logicmargin-0.9.21.tgz` 和同名 `.sha256`，包含入口、bundle patch、中英元数据、技能、MIT 许可和固定版本下载启动器，不含另一份 DSH、Go 编译器或原生程序。正式发行流水线将它与五个平台原生 ZIP 一起构建、核对版本和许可，生成 `SHA256SUMS` 后上传 GitHub Release；npm 发布和市场投稿仍分别执行。
 
 `agent-tmp-run` 是开发机的临时文件 harness，不是公共安装依赖；有本地 AGENTS 要求时按其规则包裹命令。
 
@@ -74,7 +74,7 @@ npm run test:dsh
 env \
   LOGIC_MARGIN_DSH_ROOT=/absolute/path/to/node_modules/@deepseek-ai/dsh \
   node scripts/dsh-integration.mjs \
-  artifacts/dsh-plugin-logicmargin-0.9.20.tgz \
+  artifacts/dsh-plugin-logicmargin-0.9.21.tgz \
   .scratch/dsh-web-integration.json
 ```
 

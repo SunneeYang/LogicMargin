@@ -1,6 +1,6 @@
 {
   "name": "logic-margin",
-  "version": "0.9.20",
+  "version": "0.9.21",
   "description": "Review source-backed logic diagrams with human annotations, agent replies and resumable review rounds.",
   "skills": "./skills/",
   "mcpServers": "./mcp.json",
