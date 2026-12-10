@@ -37,17 +37,21 @@ async function releaseVersion(tag) {
 export async function verifyReleaseArtifacts(tag, outputDir = join(root, 'artifacts')) {
   const version = await releaseVersion(tag)
   const dshName = `dsh-plugin-logicmargin-${version}.tgz`
-  const names = [...Object.keys(targets).map(target => `logic-margin-agent-${version}-${target}.zip`), dshName].sort()
+  const dshAlias = 'dsh-plugin-logicmargin.tgz'
+  const names = [...Object.keys(targets).map(target => `logic-margin-agent-${version}-${target}.zip`), dshName, dshAlias].sort()
   const expected = names.flatMap(name => [name, `${name}.sha256`]).sort()
   const actual = (await readdir(outputDir)).filter(name => /\.(?:zip|tgz|sha256)$/.test(name)).sort()
-  if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error('发布产物必须恰好包含五个目标 ZIP、一个 DSH tgz 及各自的 SHA-256 校验文件')
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error('发布产物必须恰好包含五个目标 ZIP、带版本与无版本 DSH tgz 及各自的 SHA-256 校验文件')
   let sums = ''
+  const digests = new Map()
   for (const name of names) {
     const digest = createHash('sha256').update(await readFile(join(outputDir, name))).digest('hex')
     const line = `${digest}  ${name}\n`
     if (await readFile(join(outputDir, `${name}.sha256`), 'utf8') !== line) throw new Error(`${name} 的 SHA-256 校验失败`)
+    digests.set(name, digest)
     sums += line
   }
+  if (digests.get(dshAlias) !== digests.get(dshName)) throw new Error(`${dshAlias} 与 ${dshName} 内容不一致`)
   const entry = async path => (await run('tar', ['-xOf', join(outputDir, dshName), `package/${path}`], { maxBuffer: 1024 * 1024 })).stdout
   const [dsh, native, license] = await Promise.all([entry('package.json').then(JSON.parse), entry('resources/logic-margin/plugin.json').then(JSON.parse), entry('LICENSE')])
   validateReleaseVersion(tag, { 'DSH tgz': dsh.version, 'DSH native launcher': native.version })

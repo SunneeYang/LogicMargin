@@ -44,7 +44,13 @@ export async function packageDsh(output = join(root, 'artifacts')) {
     const args = ['pack', '--ignore-scripts', '--json', '--cache', join(temporary, 'npm-cache'), '--pack-destination', resolve(output)]
     const { stdout } = await run(npmCli ? process.execPath : 'npm', npmCli ? [npmCli, ...args] : args, { cwd: staging, maxBuffer: 2 * 1024 * 1024 })
     const archive = join(resolve(output), JSON.parse(stdout)[0].filename)
-    await writeFile(`${archive}.sha256`, `${createHash('sha256').update(await readFile(archive)).digest('hex')}  ${basename(archive)}\n`)
+    const bytes = await readFile(archive)
+    const digest = createHash('sha256').update(bytes).digest('hex')
+    const alias = join(resolve(output), `${manifest.name}.tgz`)
+    await writeFile(`${archive}.sha256`, `${digest}  ${basename(archive)}\n`)
+    // Keep a fixed-name alias alongside the versioned tgz for external catalogs like awesome-dsh-plugin.
+    await writeFile(alias, bytes)
+    await writeFile(`${alias}.sha256`, `${digest}  ${basename(alias)}\n`)
     return archive
   } finally { await rm(temporary, { recursive: true, force: true }) }
 }

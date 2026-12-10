@@ -15,6 +15,7 @@ const version = JSON.parse(await readFile(new URL('../plugins/logic-margin/plugi
 const tag = `v${version}`
 const releaseTargets = ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-x64']
 const dshName = `dsh-plugin-logicmargin-${version}.tgz`
+const dshAlias = 'dsh-plugin-logicmargin.tgz'
 const run = promisify(execFile)
 
 async function releaseFixture(t) {
@@ -56,14 +57,14 @@ test('release creates SHA256SUMS only after five ZIPs and the DSH bundle are ver
   const result = await verifyReleaseArtifacts(tag, directory)
   assert.equal(result.tag, tag)
   assert.equal(result.version, version)
-  assert.deepEqual(result.archives.map(path => basename(path)), [...releaseTargets.map(target => `logic-margin-agent-${version}-${target}.zip`), dshName].sort())
+  assert.deepEqual(result.archives.map(path => basename(path)), [...releaseTargets.map(target => `logic-margin-agent-${version}-${target}.zip`), dshName, dshAlias].sort())
   assert.deepEqual(result.checksums, result.archives.map(path => `${path}.sha256`))
   assert.equal(result.checksumManifest, join(directory, 'SHA256SUMS'))
   assert.equal(await readFile(result.checksumManifest, 'utf8'), (await Promise.all(result.checksums.map(path => readFile(path, 'utf8')))).join(''))
 })
 
 test('release rejects missing, extra and stale-version artifacts', async t => {
-  for (const scenario of ['missing ZIP', 'missing checksum', 'missing DSH', 'missing DSH checksum', 'extra target', 'stale version', 'stale DSH']) {
+  for (const scenario of ['missing ZIP', 'missing checksum', 'missing DSH', 'missing DSH checksum', 'missing DSH alias', 'missing DSH alias checksum', 'extra target', 'stale version', 'stale DSH']) {
     await t.test(scenario, async t => {
       const { directory } = await releaseFixture(t)
       const name = `logic-margin-agent-${version}-linux-x64.zip`
@@ -71,6 +72,8 @@ test('release rejects missing, extra and stale-version artifacts', async t => {
       if (scenario === 'missing checksum') await rm(join(directory, `${name}.sha256`))
       if (scenario === 'missing DSH') await rm(join(directory, dshName))
       if (scenario === 'missing DSH checksum') await rm(join(directory, `${dshName}.sha256`))
+      if (scenario === 'missing DSH alias') await rm(join(directory, dshAlias))
+      if (scenario === 'missing DSH alias checksum') await rm(join(directory, `${dshAlias}.sha256`))
       if (scenario === 'extra target') await writeFile(join(directory, `logic-margin-agent-${version}-win32-arm64.zip`), '')
       if (scenario === 'stale version') await writeFile(join(directory, 'logic-margin-agent-0.0.0-linux-x64.zip'), '')
       if (scenario === 'stale DSH') await writeFile(join(directory, 'dsh-plugin-logicmargin-0.0.0.tgz'), '')
@@ -96,7 +99,11 @@ test('release rejects renamed stale DSH packages and invalid MIT metadata even w
       await writeFile(path, JSON.stringify(manifest))
       if (scenario === 'license text') await writeFile(join(unpacked, 'package/LICENSE'), 'wrong license')
       await run('tar', ['-czf', archive, '-C', unpacked, 'package'])
-      await writeFile(`${archive}.sha256`, `${createHash('sha256').update(await readFile(archive)).digest('hex')}  ${dshName}\n`)
+      const tampered = await readFile(archive)
+      const digest = createHash('sha256').update(tampered).digest('hex')
+      await writeFile(`${archive}.sha256`, `${digest}  ${dshName}\n`)
+      await writeFile(join(directory, dshAlias), tampered)
+      await writeFile(join(directory, `${dshAlias}.sha256`), `${digest}  ${dshAlias}\n`)
       await assert.rejects(verifyReleaseArtifacts(tag, directory), /不一致/)
       assert.equal((await readdir(directory)).includes('SHA256SUMS'), false)
     })
@@ -112,6 +119,12 @@ test('release rejects corrupted ZIPs and checksums naming another artifact', asy
     await assert.rejects(verifyReleaseArtifacts(tag, directory), /SHA-256 校验失败/)
     assert.equal((await readdir(directory)).includes('SHA256SUMS'), false)
   }
+  const { directory } = await releaseFixture(t)
+  const stale = Buffer.from('divergent alias')
+  await writeFile(join(directory, dshAlias), stale)
+  await writeFile(join(directory, `${dshAlias}.sha256`), `${createHash('sha256').update(stale).digest('hex')}  ${dshAlias}\n`)
+  await assert.rejects(verifyReleaseArtifacts(tag, directory), /内容不一致/)
+  assert.equal((await readdir(directory)).includes('SHA256SUMS'), false)
 })
 
 test('release rejects a mismatched tag before creating output or changing plugin inputs', async t => {
